@@ -13,3 +13,9 @@ test('installation device detection distinguishes iPhone, desktop-mode iPad, And
   assert.equal(deviceType({userAgent:'Mozilla Android',platform:'Linux'}),'android');
   assert.equal(deviceType({userAgent:'Mozilla Windows',platform:'Win32'}),'desktop');
 });
+test('Hodvi branding is localized without changing the English game name',()=>{
+  for(const lang of ['de','en','ru']){
+    for(const key of ['appTitle','shareTitle','shareGame','installedHint','iosHint','androidHint','desktopHint','turnUnsupported'])assert.match(translate(lang,key),/Hodvi/);
+  }
+  assert.equal(translate('en','chessVariant'),'Chess');
+});

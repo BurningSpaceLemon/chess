@@ -1,5 +1,5 @@
-/* Chess 0.6.1 d25da7375008 */
-const CACHE="chess-cafe-0.6.1-d25da7375008", CORE=["index.html","styles.css","app.js","game.js","draughts.js","actions.js","protocol.js","room.js","relay.js","i18n.js","notifications.js","image-format.js","images.js","manifest.webmanifest","vendor/chess.js","vendor/nostr-sign.js","fonts/chess-pieces.ttf","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png","version.json","release.js"];
+/* Hodvi 0.6.2 89d9e783a26f */
+const CACHE="chess-cafe-0.6.2-89d9e783a26f", CORE=["index.html","styles.css","app.js","game.js","draughts.js","actions.js","protocol.js","room.js","relay.js","i18n.js","notifications.js","image-format.js","images.js","manifest.webmanifest","vendor/chess.js","vendor/nostr-sign.js","fonts/chess-pieces.ttf","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png","version.json","release.js"];
 const url=path=>new URL(path,self.registration.scope);
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(CORE.map(path=>new Request(url(path),{cache:'reload'})));})()));
 self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting();});

@@ -1,4 +1,4 @@
-# Chess – Schachcafé
+# Hodvi – Schachcafé
 
 Static installable PWA for private, asynchronous two-player chess and checkers. Version 0.3.3 synchronizes ongoing games concurrently using shared relay connections. Version 0.3.1 corrects mobile focus zoom by using at least 16 CSS pixels for editable controls and disables accidental double-tap zoom while retaining deliberate pinch zoom and scrolling. Version 0.3.0 adds a compact game view, message-only chat, named private games, display names, German/English/Russian localization, and platform-specific PWA installation guidance. It retains signed, encrypted room events, one-time role binding, optional move-linked messages and the retryable Nostr relay mesh. Private games from 0.2.0 remain compatible. Former local practice games are no longer playable as of 0.6.1.
 
@@ -49,3 +49,6 @@ Private games automatically enter the archive when the verified game ends (check
 
 ### 0.6.1 — Private games only
 The practice mode is retired. A fresh installation or an empty active list opens a welcome panel for creating or joining a private game. An old local-game selection migrates to an existing active private game, if available. Menu → App offers a one-time confirmed cleanup of the four legacy practice/history/draft keys only when such data exists. Private rooms, drafts, image data and the player identity are untouched.
+
+### 0.6.2 — Hodvi
+The app is now branded Hodvi (inspired by Russian ход, move, and Scandinavian vi, we). The original /chess/ address, manifest identity and scope, storage keys, relay protocol and invitation format are unchanged. Existing installed home-screen labels may remain cached by the operating system. Do not remove the existing app merely to refresh its label.

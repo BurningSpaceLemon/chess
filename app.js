@@ -77,7 +77,7 @@ async function showTurnAlert(topic,head,action=null){
     const reg=await navigator.serviceWorker.getRegistration();
     const current=readTurn(localStorage,topic);
     if(!reg?.active||!readSettings(localStorage).alerts||permission()!=='granted'||!current?.due||current.head!==head||(action&&current.action!==action))return;
-    await reg.showNotification('Chess',{body:t(action?'actionAlert':'turnNotificationBody'),icon:new URL('./icons/icon-192.png',location.href).href,tag:notificationTag(topic),data:{topic}});
+    await reg.showNotification('Hodvi',{body:t(action?'actionAlert':'turnNotificationBody'),icon:new URL('./icons/icon-192.png',location.href).href,tag:notificationTag(topic),data:{topic}});
   }catch{}
 }
 function trackTurn(s,baseline=false){

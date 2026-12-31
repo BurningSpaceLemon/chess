@@ -1,5 +1,5 @@
-/* Chess 0.3.3 07cb9406d33a */
-const CACHE="chess-cafe-0.3.3-07cb9406d33a", CORE=["index.html","styles.css","app.js","game.js","protocol.js","room.js","relay.js","i18n.js","notifications.js","manifest.webmanifest","vendor/chess.js","vendor/nostr-sign.js","fonts/chess-pieces.ttf","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png","version.json","release.js"];
+/* Chess 0.4.0 af6bda783215 */
+const CACHE="chess-cafe-0.4.0-af6bda783215", CORE=["index.html","styles.css","app.js","game.js","draughts.js","actions.js","protocol.js","room.js","relay.js","i18n.js","notifications.js","manifest.webmanifest","vendor/chess.js","vendor/nostr-sign.js","fonts/chess-pieces.ttf","icons/icon-192.png","icons/icon-512.png","icons/apple-touch-icon.png","version.json","release.js"];
 const url=path=>new URL(path,self.registration.scope);
 self.addEventListener('install',event=>event.waitUntil((async()=>{const cache=await caches.open(CACHE);await cache.addAll(CORE.map(path=>new Request(url(path),{cache:'reload'})));})()));
 self.addEventListener('message',event=>{if(event.data?.type==='SKIP_WAITING')self.skipWaiting();});

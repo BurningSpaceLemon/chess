@@ -1,5 +1,5 @@
 import { Chess } from './vendor/chess.js';
-import { replay, validMove, squareFor } from './game.js';
+import { replay, validMove, squareFor, newGame, variantOf } from './game.js';
 import { RELEASE } from './release.js';
 import { DEFAULT_RELAYS, inviteCode, parseInvite, normalizeRelays, cleanLabel } from './protocol.js';
 import { ROOM_PREFIX, RoomSession, identityFor, profileName, saveProfileName, listRooms, activeRoom, setActiveRoom, readRoom, createRoom, ensureRoom } from './room.js';
@@ -15,7 +15,11 @@ let lang='en',profile='';
 try{lang=detectLanguage(localStorage);profile=profileName(localStorage);}catch{lang=detectLanguage(null);}
 const t=(key,vars)=>translate(lang,key,vars);
 const colorName=c=>t(c==='w'?'white':'black');
-let localEntries=[],localGame=new Chess(),game=localGame,entries=localEntries;
+let localVariant='chess',localEntries=[],localGame=new Chess(),game=localGame,entries=localEntries;
+const localTopic=()=>localVariant==='draughts'?'local-draughts':'';
+const localStore=()=>localVariant==='draughts'?'chess.local.draughts.v1':STORE;
+const isDraughts=()=>game.variant==='draughts';
+let routeSelection=[];
 let selection=null,pending=null,flip=false,storageError=false,busy=false;
 const relayPool=new RelayPool(),savedSessions=new Map();
 let identity=null,session=null,mesh=null,roomStatus={total:0,connected:0,ready:0,failed:0},lastHead=null,lastRelays='';
@@ -65,19 +69,19 @@ async function clearTurnAlerts(topic=null){
     }
   }catch{}
 }
-async function showTurnAlert(topic,head){
+async function showTurnAlert(topic,head,action=null){
   if(!turnSettings.alerts||permission()!=='granted')return;
   try{
     const reg=await navigator.serviceWorker.getRegistration();
     const current=readTurn(localStorage,topic);
-    if(!reg?.active||!readSettings(localStorage).alerts||permission()!=='granted'||!current?.due||current.head!==head)return;
-    await reg.showNotification('Chess',{body:t('turnNotificationBody'),icon:new URL('./icons/icon-192.png',location.href).href,tag:notificationTag(topic),data:{topic}});
+    if(!reg?.active||!readSettings(localStorage).alerts||permission()!=='granted'||!current?.due||current.head!==head||(action&&current.action!==action))return;
+    await reg.showNotification('Chess',{body:t(action?'actionAlert':'turnNotificationBody'),icon:new URL('./icons/icon-192.png',location.href).href,tag:notificationTag(topic),data:{topic}});
   }catch{}
 }
 function trackTurn(s,baseline=false){
   try{
     const {next,alert}=observeTurn(localStorage,s.room.topic,s.state,{baseline});
-    if(alert)void showTurnAlert(s.room.topic,next.head);
+    if(alert)void showTurnAlert(s.room.topic,next.head,next.action);
     if(!next.due)void clearTurnAlerts(s.room.topic);
   }catch{}
   refreshTurnBadge();
@@ -139,12 +143,12 @@ function errorKey(e){
   if(msg.includes('Relay-Liste')||msg.includes('wss://')||msg.includes('1 bis 5')||msg.includes('Invalid URL'))return 'invalidRelays';
   return 'actionFailed';
 }
-const draftKey=()=>session?DRAFT+'.'+session.room.topic:DRAFT;
+const draftKey=()=>session?DRAFT+'.'+session.room.topic:localVariant==='draughts'?DRAFT+'.draughts':DRAFT;
 function loadDraft(){try{$('message').value=localStorage.getItem(draftKey())||'';}catch{$('message').value='';}}
 function saveDraft(){try{localStorage.setItem(draftKey(),$('message').value);}catch{storageError=true;}}
-function persistLocal(){try{localStorage.setItem(STORE,JSON.stringify(localEntries));saveDraft();}catch{storageError=true;}}
+function persistLocal(){try{localStorage.setItem(localStore(),JSON.stringify(localEntries));saveDraft();}catch{storageError=true;}}
 function canPlay(){return !busy&&!game.isGameOver()&&(!session||session.canPlay());}
-function gameTitle(record=session?.record){return record?(cleanLabel(record.title)||t('privateGame')+' '+record.room.topic.slice(0,6)):t('localGame');}
+function gameTitle(record=session?.record){return record?(cleanLabel(record.title)||t('privateGame')+' '+record.room.topic.slice(0,6)):t(localVariant==='draughts'?'localDraughts':'localGame');}
 function playerName(c){
   if(!session)return colorName(c);
   const own=session.state.color===c;
@@ -155,11 +159,13 @@ function status(){
   if(state?.conflict)return t('conflict');
   if(state&&!state.accepted)return t(state.color==='w'?'waitGuest':'waitHost');
   if(state?.accepted&&!state.color)return t('inviteUsed');
-  if(game.isCheckmate())return t(game.turn()==='w'?'blackWins':'whiteWins');
+  if(state?.result)return t(state.result==='draw'?'agreedDraw':state.result==='w'?'agreedWhite':'agreedBlack');
+  if(game.isCheckmate())return t(isDraughts()?(game.turn()==='w'?'draughtsBlack':'draughtsWhite'):(game.turn()==='w'?'blackWins':'whiteWins'));
   if(game.isDraw())return t('draw');
   if(state&&state.color!==game.turn())return t('opponentTurn');
   if(busy)return t('busy');
   if(pending)return t('moveReady',pending);
+  if(routeSelection.length)return t('continueJump');
   const turn=state?t('myTurn'):t('colorTurn',{color:colorName(game.turn())});
   return turn+' '+(game.inCheck()?t('check'):t(selection?'selectTarget':'selectPiece'));
 }
@@ -169,7 +175,7 @@ function drawPlayer(position,color){
   $(position+'Avatar').className='avatar'+(white?'':' darkavatar');
   $(position+'Name').textContent=name;
   $(position+'Description').textContent=!session?t('localPlayer'):colorName(color)+' · '+t(owned?'you':session.state.accepted?'partner':'waitingPlayer');
-  $(position+'Turn').hidden=game.turn()!==color||game.isGameOver()||Boolean(session&&(!session.state.accepted||session.state.conflict));
+  $(position+'Turn').hidden=game.turn()!==color||game.isGameOver()||Boolean(session&&(!session.state.accepted||session.state.conflict||session.state.result));
 }
 function updateSendButtons(){
   const allowed=canPlay(),hasMessage=Boolean($('message').value.trim());
@@ -180,36 +186,74 @@ function updateSendButtons(){
   $('quickActions').hidden=!allowed||!pending||pending.promotion;
 }
 function draw(){
-  const b=$('board'),last=entries.at(-1),allowed=canPlay(),legal=allowed&&selection?game.moves({square:selection,verbose:true}).map(m=>m.to):[];
+  const b=$('board'),last=entries.at(-1),allowed=canPlay(),draughts=isDraughts();
+  const options=allowed&&selection?game.moves({square:selection,verbose:true}):[];
+  const legal=draughts?options.filter(m=>routeSelection.every((sq,i)=>m.path[i]===sq)).map(m=>m.path[routeSelection.length]).filter(Boolean):options.map(m=>m.to);
+  b.setAttribute('aria-label',t(draughts?'draughtsBoard':'board'));
+
   b.replaceChildren();
   for(let i=0;i<64;i++){
     const sq=squareFor(i,flip),p=game.get(sq),button=document.createElement('button');
     const row=Math.floor(i/8),col=i%8;
-    button.className='square'+((row+col)%2?' dark':'')+(allowed?'':' locked')+(selection===sq?' selected':'')+(legal.includes(sq)?' legal':'')+(pending&&(pending.from===sq||pending.to===sq)?' pending':'')+(last&&(last.from===sq||last.to===sq)?' last':'');
+    button.className='square'+((row+col)%2?' dark':'')+(allowed?'':' locked')+(selection===sq?' selected':'')+(legal.includes(sq)?' legal':'')+(pending&&(pending.from===sq||pending.to===sq)?' pending':'')+(last&&(last.from===sq||last.to===sq)?' last':'')+(routeSelection.includes(sq)||pending?.path?.includes(sq)?' route':'');
     button.setAttribute('role','gridcell');button.setAttribute('aria-disabled',String(!allowed));
-    button.setAttribute('aria-label',sq+(p?' '+colorName(p.color)+' '+t(pieceNames[p.type]):''));button.type='button';
-    if(p){const piece=document.createElement('span');piece.className='piece '+(p.color==='w'?'whitepiece':'blackpiece');piece.textContent=glyph[p.type];button.append(piece);}
+    button.setAttribute('aria-label',sq+(p?' '+colorName(p.color)+' '+t(draughts?(p.type==='k'?'checkerKing':'checkerMan'):pieceNames[p.type]):''));button.type='button';
+    if(p){const piece=document.createElement('span');piece.className='piece '+(p.color==='w'?'whitepiece':'blackpiece');if(draughts){piece.classList.add('checker');piece.textContent=p.type==='k'?'♛':'';}else piece.textContent=glyph[p.type];button.append(piece);}
     if(row===7||col===0){const coord=document.createElement('span');coord.className='coord';coord.textContent=(col===0?sq[1]:'')+(row===7?sq[0]:'');button.append(coord);}
     button.addEventListener('click',()=>choose(sq));b.append(button);
   }
   $('status').textContent=status()+(storageError?' '+t('storageWarning'):'');
   $('message').disabled=!allowed;$('promotion').disabled=!allowed;$('promotionRow').hidden=!pending?.promotion;
-  $('composerHint').textContent=t(session?.state?.accepted&&!session.canPlay()&&!game.isGameOver()?'messageWaiting':'moveRequired');
+  $('composerHint').textContent=t(session?.state?.accepted&&!session.canPlay()&&!session.state.result&&!game.isGameOver()?'messageWaiting':'moveRequired');
   $('reset').hidden=Boolean(session);$('reset').disabled=busy;
-  drawPlayer('top',flip?'w':'b');drawPlayer('bottom',flip?'b':'w');updateSendButtons();
-  for(const id of ['createRoom','openInvite','joinRoom','saveRelays','retryRelay','saveProfile','gameName','profileName','pasteInvite'])$(id).disabled=busy;
+  drawPlayer('top',flip?'w':'b');drawPlayer('bottom',flip?'b':'w');updateSendButtons();renderActions();
+  for(const id of ['createRoom','openInvite','joinRoom','saveRelays','retryRelay','saveProfile','gameName','profileName','pasteInvite','gameVariant'])$(id).disabled=busy;
   for(const el of $('roomList').querySelectorAll('button'))el.disabled=busy;
 }
+const actionKeys={draw:'Draw',resign:'Resign',rematch:'Rematch'};
+function renderActions(){
+  const st=session?.state,allowed=Boolean(st?.accepted&&st.color&&!st.conflict),ended=Boolean(st?.result||game.isGameOver());
+  $('gameActions').hidden=!allowed;$('controlUpgrade').hidden=!allowed||st.controls;
+  const incoming=allowed&&st.controls?st.offers.find(o=>o.author!==identity.pubkey):null;
+  const own=allowed&&st.controls?st.offers.find(o=>o.author===identity.pubkey):null;
+  for(const [id,kind] of [['offerDraw','draw'],['offerResign','resign'],['offerRematch','rematch']]){
+    const button=$(id);button.hidden=!allowed||!st.controls||st.rematch||((kind==='rematch')!==ended);
+    button.disabled=busy||Boolean(own)||Boolean(incoming);
+  }
+  const next=allowed&&st.rematch?savedSessions.get(session.room.topic)?.rematchTopic:null;
+  $('actionPanel').hidden=!allowed||!(incoming||own||st.rematch);
+  $('actionText').textContent=incoming?t('request'+actionKeys[incoming.action]):own?t('waitAction'):st?.rematch?t(next?'rematchReady':'rematchPreparing'):'';
+  $('actionAccept').hidden=!incoming;$('actionReject').hidden=!incoming;$('openRematch').hidden=!next;
+  for(const id of ['actionAccept','actionReject','openRematch'])$(id).disabled=busy;
+}
+for(const [id,action] of [['offerDraw','draw'],['offerResign','resign'],['offerRematch','rematch']])$(id).addEventListener('click',()=>{
+  const s=session,head=s?.state.head;if(!s||!confirm(t('confirm'+actionKeys[action])))return;
+  void operation(async()=>{await s.offer(head,action);closeMenu();});
+});
+for(const [id,accept] of [['actionAccept',true],['actionReject',false]])$(id).addEventListener('click',()=>{
+  const s=session,offer=s?.state.offers.find(o=>o.author!==identity.pubkey);
+  if(s&&offer)void operation(()=>s.respond(offer.id,accept));
+});
+$('openRematch').addEventListener('click',()=>{const topic=session&&savedSessions.get(session.room.topic)?.rematchTopic;if(topic)void operation(()=>switchRoom(topic));});
 function choose(sq){
   if(!canPlay())return;
-  if(pending){pending=null;selection=null;}
+  if(pending){pending=null;selection=null;routeSelection=[];}
+  if(isDraughts()){
+    const candidates=selection?game.moves({square:selection,verbose:true}).filter(m=>routeSelection.every((p,i)=>m.path[i]===p)&&m.path[routeSelection.length]===sq):[];
+    if(candidates.length){
+      routeSelection.push(sq);
+      const full=candidates.find(m=>m.path.length===routeSelection.length);
+      if(full){pending={from:selection,to:full.to,path:[...full.path],promotion:false};selection=null;routeSelection=[];}
+    }else if(!routeSelection.length){selection=game.get(sq)?.color===game.turn()&&game.moves({square:sq}).length?sq:null;}
+    draw();return;
+  }
   const options=selection?game.moves({square:selection,verbose:true}).filter(m=>m.to===sq):[];
   if(options.length){pending={from:selection,to:sq,promotion:options.some(m=>m.promotion)};selection=null;$('promotion').value='q';}
   else selection=game.get(sq)?.color===game.turn()?sq:null;
   draw();
 }
 function renderChat(){
-  const h=$('history'),topic=session?.room.topic||'local';
+  const h=$('history'),topic=session?.room.topic||localTopic()||'local';
   const messages=entries.filter(e=>typeof e.message==='string'&&e.message.trim());
   const shown=messages.map(e=>{
     const own=session?session.state.color===e.color:e.color==='w';
@@ -233,7 +277,7 @@ function renderChat(){
   h.scrollTop=bottom?h.scrollHeight:oldScroll;
 }
 function inviteLink(){
-  if(!session||session.identity.pubkey!==session.room.host||!session.record)return '';
+  if(!session||session.room.expectedPeer||session.identity.pubkey!==session.room.host||!session.record)return '';
   const url=new URL('./',location.href);url.hash='invite='+inviteCode(session.room,session.record.relays,session.record.title);return url.href;
 }
 function connectivity(){
@@ -257,7 +301,7 @@ function renderRoom(){
   const state=session.state,host=identity.pubkey===session.room.host;
   $('roomRole').textContent=state.accepted&&!state.color?t('unavailable'):t('yourColor',{color:colorName(host?'w':'b')});
   $('roomInfo').textContent=t(state.conflict?'gameConflict':state.accepted?(state.color?'accepted':'alreadyTaken'):host?'hostWaiting':'guestWaiting');
-  $('invitePanel').hidden=!host||state.accepted||state.conflict;
+  $('invitePanel').hidden=!host||state.accepted||state.conflict||Boolean(session.room.expectedPeer);
   $('inviteLink').value=host&&!state.accepted?inviteLink():'';
   const relayString=session.record.relays.join('\n');
   if(relayString!==lastRelays){lastRelays=relayString;$('relayUrls').value=relayString;}
@@ -272,20 +316,20 @@ function makeRoomButton(title,detail,topic,current){
   return button;
 }
 function renderRoomList(){
-  const div=$('roomList'),current=session?.room.topic||'';
-  div.replaceChildren(makeRoomButton(t('localGame'),t('local'),'',current));
+  const div=$('roomList'),current=session?.room.topic||localTopic();
+  div.replaceChildren(makeRoomButton(t('localGame'),t('local')+' · '+t('chessVariant'),'',current),makeRoomButton(t('localDraughts'),t('local')+' · '+t('draughtsVariant'),'local-draughts',current));
   try{
     for(const entry of listRooms(localStorage)){
       const color=colorName(identity?.pubkey===entry.room.host?'w':'b'),title=entry.title||t('privateGame')+' '+entry.room.topic.slice(0,6);
-      div.append(makeRoomButton(title,color+' · '+entry.room.topic.slice(0,6),entry.room.topic,current));
+      div.append(makeRoomButton(title,t(variantOf(entry.room)==='draughts'?'draughtsVariant':'chessVariant')+' · '+color+' · '+entry.room.topic.slice(0,6),entry.room.topic,current));
     }
   }catch{storageError=true;}
   refreshTurnBadge();
 }
 function configureRoom(entry){
   if(!entry?.s.record)return;
-  const s=entry.s,finished=s.state.game.isGameOver()&&s.delivery().pending===0;
-  // Finished games need no background subscription after their last move is delivered.
+  const s=entry.s,finished=s.state.rematch&&s.delivery().pending===0;
+  // Keep finished games listening for rematch offers until a rematch is accepted.
   const urls=finished&&session!==s?[]:s.record.relays;
   const signature=urls.join('\n');
   if(entry.signature!==signature){entry.signature=signature;entry.mesh.configure(urls);}
@@ -295,10 +339,13 @@ function onSessionChange(s){
   if(entry?.s!==s)return;
   trackTurn(s,!firstObservations.has(s));firstObservations.add(s);
   configureRoom(entry);
+  if(s.state.rematch&&s.state.color&&!entry.rematchTask&&!entry.rematchTopic){
+    entry.rematchTask=s.prepareRematch().then(async room=>{if(room){entry.rematchTopic=room.topic;await startSavedRoom(room.topic);renderRoomList();if(session===s)draw();}}).catch(()=>{entry.rematchTopic=null;}).finally(()=>{entry.rematchTask=null;});
+  }
   if(session!==s){renderRoomList();return;}
   const state=s.state;
   if(state.accepted&&noticeState?.key==='gameCreated')showNotice('partnerReady',{},'menu');
-  if(state.head!==lastHead||!s.canPlay()){selection=null;pending=null;}
+  if(state.head!==lastHead||!s.canPlay()){selection=null;pending=null;routeSelection=[];}
   lastHead=state.head;game=state.game;entries=state.entries;renderRoom();renderRoomList();renderChat();draw();
 }
 async function startSavedRoom(topic){
@@ -317,9 +364,11 @@ function closeSession(){
   if(old)configureRoom(savedSessions.get(old.room.topic));
 }
 async function switchRoom(topic){
-  saveDraft();closeSession();pending=null;selection=null;showNotice();
-  if(!topic){
-    game=localGame;entries=localEntries;flip=false;try{setActiveRoom(localStorage,'');}catch{}
+  saveDraft();closeSession();pending=null;selection=null;routeSelection=[];showNotice();
+  if(!topic||topic==='local-draughts'){
+    localVariant=topic==='local-draughts'?'draughts':'chess';
+    try{localEntries=JSON.parse(localStorage.getItem(localStore())||'[]');localGame=replay(localEntries,localVariant);}catch{localEntries=[];localGame=newGame(localVariant);}
+    game=localGame;entries=localEntries;flip=false;try{setActiveRoom(localStorage,localTopic());}catch{}
     loadDraft();renderRoomList();renderRoom();renderChat();draw();return;
   }
   try{
@@ -373,10 +422,11 @@ async function join(raw){
 $('createRoom').addEventListener('click',()=>operation(async()=>{
   identity??=await identityFor(localStorage);
   const title=cleanLabel($('gameName').value)||t('newRoomDefault')+' '+new Intl.DateTimeFormat(lang,{day:'2-digit',month:'2-digit'}).format(new Date());
-  const room=await createRoom(localStorage,identity,session?.record?.relays||DEFAULT_RELAYS,title);await switchRoom(room.topic);
+  const room=await createRoom(localStorage,identity,session?.record?.relays||DEFAULT_RELAYS,title,$('gameVariant').value);await switchRoom(room.topic);
   $('joinForm').hidden=true;$('gameName').value='';showNotice('gameCreated',{},'menu');
   $('invitePanel').scrollIntoView({block:'nearest'});
 }));
+$('gameVariant').addEventListener('change',()=>{$('variantHint').hidden=$('gameVariant').value!=='draughts';});
 $('gameName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('createRoom').click();}});
 $('openInvite').addEventListener('click',()=>{$('joinForm').hidden=!$('joinForm').hidden;if(!$('joinForm').hidden)$('pasteInvite').focus();});
 $('joinRoom').addEventListener('click',()=>operation(()=>join($('pasteInvite').value)));
@@ -389,7 +439,7 @@ async function copyInvite(){
 $('copyInvite').addEventListener('click',()=>void copyInvite());
 $('shareInvite').addEventListener('click',async()=>{
   const link=inviteLink();if(!link)return;
-  if(navigator.share){try{await navigator.share({title:t('shareTitle'),text:t('shareText'),url:link});showNotice('shareComplete',{},'menu');return;}catch(e){if(e.name==='AbortError')return;}}
+  if(navigator.share){try{await navigator.share({title:t('shareTitle'),text:t('shareGame'),url:link});showNotice('shareComplete',{},'menu');return;}catch(e){if(e.name==='AbortError')return;}}
   await copyInvite();
 });
 $('saveProfile').addEventListener('click',()=>operation(async()=>{
@@ -413,21 +463,21 @@ function submitMove(){
   if(!pending||!canPlay())return;
   const move=pending,message=$('message').value.trim().slice(0,1000),promotion=move.promotion?$('promotion').value:undefined,s=session,expectedHead=s?.state.head;
   void operation(async()=>{
-    if(s){await s.send(expectedHead,move.from,move.to,promotion,message);}
-    else{const legal=validMove(localGame,move.from,move.to,promotion);localGame.move({from:legal.from,to:legal.to,...(legal.promotion?{promotion:legal.promotion}:{})});localEntries.push({...legal,message,at:Math.floor(Date.now()/1000)});game=localGame;entries=localEntries;}
+    if(s){await s.send(expectedHead,move.from,move.to,promotion,message,move.path);}
+    else{const legal=validMove(localGame,move.from,move.to,promotion,move.path);localGame.move({from:legal.from,to:legal.to,...(legal.promotion?{promotion:legal.promotion}:{}),...(legal.path?{path:legal.path}:{})});localEntries.push({...legal,message,at:Math.floor(Date.now()/1000)});game=localGame;entries=localEntries;}
     $('message').value='';pending=null;selection=null;
     if(s)saveDraft();else persistLocal();
     showNotice();renderChat();
   });
 }
 $('send').addEventListener('click',submitMove);$('quickSend').addEventListener('click',submitMove);
-function cancelSelection(){pending=null;selection=null;draw();}
+function cancelSelection(){pending=null;selection=null;routeSelection=[];draw();}
 $('cancel').addEventListener('click',cancelSelection);$('quickCancel').addEventListener('click',cancelSelection);
 $('flip').addEventListener('click',()=>{flip=!flip;draw();});
 $('message').addEventListener('input',()=>{saveDraft();updateSendButtons();});
 $('reset').addEventListener('click',()=>{
   if(session||localEntries.length&&!confirm(t('resetConfirm')))return;
-  localGame=new Chess();localEntries=[];game=localGame;entries=localEntries;pending=null;selection=null;$('message').value='';persistLocal();renderChat();draw();closeMenu();
+  localGame=newGame(localVariant);localEntries=[];game=localGame;entries=localEntries;pending=null;selection=null;routeSelection=[];$('message').value='';persistLocal();renderChat();draw();closeMenu();
 });
 window.addEventListener('online',()=>{connectivity();relayPool.reconnect();void syncSavedRooms();});
 window.addEventListener('offline',connectivity);

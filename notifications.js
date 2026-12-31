@@ -11,10 +11,11 @@ export function readTurn(storage,topic){
 }
 export function turnSnapshot(state){
   const last=state.entries?.at(-1);
-  return {head:state.head||null,ply:state.entries?.length||0,due:Boolean(state.accepted&&!state.conflict&&state.color&&state.game.turn()===state.color&&!state.game.isGameOver()),opponentMove:Boolean(last&&last.color!==state.color)};
+  const action=!state.conflict&&state.incomingOffer||null;
+  return {action,head:state.head||null,ply:state.entries?.length||0,due:Boolean(action||(state.accepted&&!state.conflict&&state.color&&state.game.turn()===state.color&&!state.result&&!state.game.isGameOver())),opponentMove:Boolean(last&&last.color!==state.color)};
 }
 export function isNewTurn(previous,next){
-  return Boolean(previous&&next.due&&next.opponentMove&&next.head&&next.head!==previous.head&&next.ply>previous.ply);
+  return Boolean(previous&&next.due&&((next.action&&next.action!==previous.action)||(next.opponentMove&&next.head&&next.head!==previous.head&&next.ply>previous.ply)));
 }
 export function observeTurn(storage,topic,state,{baseline=false}={}){
   const previous=readTurn(storage,topic),next=turnSnapshot(state);

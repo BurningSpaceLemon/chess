@@ -1,7 +1,7 @@
 /* Private Chess rooms. Nostr NIP-01 envelope; app-specific encrypted payload v1. */
 import { generateSecretKey, getPublicKey, finalizeEvent, verifyEvent } from './vendor/nostr-sign.js';
-import { Chess } from './vendor/chess.js';
-import { validMove } from './game.js';
+import { validMove, newGame, variantOf } from './game.js';
+import { ACTIONS, offersAt, endAt } from './actions.js';
 export const KIND = 7811;
 export const DEFAULT_RELAYS = ['wss://relay.damus.io','wss://relay.primal.net','wss://nos.lol'];
 export const MAX_EVENTS = 1800;
@@ -31,24 +31,30 @@ function b64(a){let s='';for(const b of a)s+=String.fromCharCode(b);return btoa(
 function unb64(s){if(typeof s!=='string'||!/^[A-Za-z0-9_-]+$/.test(s))throw Error('Ungültige Kodierung');return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));}
 export function newIdentity(){const secret=generateSecretKey();return {secret:toHex(secret),pubkey:getPublicKey(secret)};}
 export function checkIdentity(identity){return Boolean(identity&&hex64(identity.secret)&&hex64(identity.pubkey)&&getPublicKey(fromHex(identity.secret))===identity.pubkey);}
-export async function makeRoom(host, secret=toHex(crypto.getRandomValues(new Uint8Array(32)))) {
-  if(!hex64(host)||!hex64(secret))throw Error('Ungültige Einladung');
-  const topic=toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode('chess-cafe-room-v1:'+host+':'+secret))));
-  return {v:1,host,secret,topic};
+export async function makeRoom(host, secret=toHex(crypto.getRandomValues(new Uint8Array(32))),variant='chess',expectedPeer=null) {
+  if(!hex64(host)||!hex64(secret)||!['chess','draughts'].includes(variant)||(expectedPeer!==null&&(!hex64(expectedPeer)||expectedPeer===host)))throw Error('Ungültige Einladung');
+  const extended=variant!=='chess'||expectedPeer!==null;
+  const topic=toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode(extended?'chess-cafe-room-v2:'+host+':'+secret+':'+variant+':'+(expectedPeer||''):'chess-cafe-room-v1:'+host+':'+secret))));
+  return {v:extended?2:1,host,secret,topic,...(extended?{variant,expectedPeer}:{})};
+}
+export async function rematchRoom(room,state){
+  if(!state.rematch||!state.peer||!state.color||state.conflict)throw Error('Revanche nicht bestätigt');
+  const secret=toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',te.encode('chess-cafe-rematch-v1:'+room.secret+':'+state.head))));
+  return makeRoom(state.peer,secret,variantOf(room),room.host);
 }
 // These labels are presentation metadata only, never identity or turn authority.
 export function cleanLabel(value,max=60){
   return typeof value==='string'?value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim().slice(0,max).trim():'';
 }
 const optionalLabel=(s,max)=>s===undefined||(typeof s==='string'&&s===cleanLabel(s,max));
-export function inviteCode(room,relays=DEFAULT_RELAYS,title=''){return b64(te.encode(JSON.stringify({v:1,host:room.host,secret:room.secret,relays:normalizeRelays(relays),title:cleanLabel(title)}))); }
+export function inviteCode(room,relays=DEFAULT_RELAYS,title=''){return b64(te.encode(JSON.stringify({v:room.v,host:room.host,secret:room.secret,...(room.v===2?{variant:room.variant,expectedPeer:room.expectedPeer}:{}),relays:normalizeRelays(relays),title:cleanLabel(title)}))); }
 export async function parseInvite(raw) {
   if(typeof raw!=='string'||raw.length>4096)throw Error('Ungültige Einladung');
   const value=raw.trim(); const marker=value.indexOf('#invite=');
   const code=marker>=0?value.slice(marker+8):value.startsWith('invite=')?value.slice(7):value;
   const obj=JSON.parse(td.decode(unb64(code)));
-  if(obj.v!==1)throw Error('Unbekannte Einladungsversion');
-  return {...await makeRoom(obj.host,obj.secret),suggestedRelays:obj.relays===undefined?DEFAULT_RELAYS:normalizeRelays(obj.relays),title:cleanLabel(obj.title)};
+  if(![1,2].includes(obj.v)||obj.v===2&&!['chess','draughts'].includes(obj.variant))throw Error('Unbekannte Einladungsversion');
+  return {...await makeRoom(obj.host,obj.secret,obj.v===2?obj.variant:'chess',obj.v===2?obj.expectedPeer??null:null),suggestedRelays:obj.relays===undefined?DEFAULT_RELAYS:normalizeRelays(obj.relays),title:cleanLabel(obj.title)};
 }
 const keyCache=new Map();
 async function roomKey(room){
@@ -58,11 +64,14 @@ async function roomKey(room){
 const aad=(room,pubkey)=>te.encode('chess-cafe-event-v1:'+room.topic+':'+pubkey);
 export function payloadShape(p, room){
   if(!p||p.v!==1||p.room!==room.topic)return false;
-  if(p.t==='join')return optionalLabel(p.name,40);
-  if(p.t==='accept')return hex64(p.peer)&&p.peer!==room.host&&hex64(p.join)&&optionalLabel(p.name,40)&&optionalLabel(p.title,60);
+  if(p.t==='join')return optionalLabel(p.name,40)&&(p.features===undefined||p.features===1);
+  if(p.t==='accept')return hex64(p.peer)&&p.peer!==room.host&&hex64(p.join)&&optionalLabel(p.name,40)&&optionalLabel(p.title,60)&&(p.features===undefined||p.features===1);
   if(p.t==='profile')return typeof p.name==='string'&&optionalLabel(p.name,40)&&Number.isSafeInteger(p.rev)&&p.rev>0;
+  if(p.t==='capabilities')return p.features===1;
+  if(p.t==='offer')return hex64(p.prev)&&ACTIONS.includes(p.action);
+  if(p.t==='reply')return hex64(p.offer)&&typeof p.accept==='boolean';
   if(p.t==='move')return Number.isSafeInteger(p.n)&&p.n>0&&p.n<=MAX_EVENTS&&hex64(p.prev)&&sq(p.from)&&sq(p.to)&&
-    (p.promotion===undefined||['q','r','b','n'].includes(p.promotion))&&typeof p.message==='string'&&p.message.length<=1000;
+    (variantOf(room)==='draughts'?p.promotion===undefined&&Array.isArray(p.path)&&p.path.length>=1&&p.path.length<=12&&p.path.every(sq)&&p.path.at(-1)===p.to:p.path===undefined&&(p.promotion===undefined||['q','r','b','n'].includes(p.promotion)))&&typeof p.message==='string'&&p.message.length<=1000;
   return false;
 }
 export async function signPayload(room,identity,fields) {
@@ -93,11 +102,11 @@ export async function openEvent(room,event){
   return {event:clean,payload};
 }
 export function project(room,decoded,me) {
-  const values=Array.from(decoded.values());const joins=values.filter(x=>x.payload.t==='join'&&x.event.pubkey!==room.host).sort((a,b)=>a.event.id.localeCompare(b.event.id));
+  const values=Array.from(decoded.values());const joins=values.filter(x=>x.payload.t==='join'&&x.event.pubkey!==room.host&&(!room.expectedPeer||x.event.pubkey===room.expectedPeer)).sort((a,b)=>a.event.id.localeCompare(b.event.id));
   const byId=new Map(joins.map(x=>[x.event.id,x]));
   const accepts=values.filter(x=>x.payload.t==='accept'&&x.event.pubkey===room.host&&byId.get(x.payload.join)?.event.pubkey===x.payload.peer);
-  const game=new Chess(), entries=[];
-  const base={game,entries,joins,peer:null,accepted:false,head:null,conflict:false,color:me===room.host?'w':null,title:'',names:{w:'',b:''},profileRevs:{w:0,b:0}};
+  const game=newGame(variantOf(room)), entries=[];
+  const base={game,entries,joins,peer:null,accepted:false,head:null,conflict:false,color:me===room.host?'w':null,title:'',names:{w:'',b:''},profileRevs:{w:0,b:0},features:{w:false,b:false},controls:false,result:null,offers:[],rematch:false};
   // Conflicting signed acceptances or moves fail closed instead of silently rewriting history.
   if(accepts.length>1)return {...base,conflict:true};
   if(!accepts.length)return base;
@@ -109,29 +118,39 @@ export function project(room,decoded,me) {
     .sort((a,b)=>a.payload.rev-b.payload.rev||a.event.id.localeCompare(b.event.id));
   for(const x of profiles){const c=x.event.pubkey===room.host?'w':'b';names[c]=x.payload.name;profileRevs[c]=x.payload.rev;}
   const title=cleanLabel(accept.payload.title);
+  const features={w:accept.payload.features===1,b:byId.get(accept.payload.join)?.payload.features===1};
+  for(const x of values)if(x.payload.t==='capabilities'){if(x.event.pubkey===room.host)features.w=true;else if(x.event.pubkey===peer)features.b=true;}
+  const controls=features.w&&features.b;
+
   let head=accept.event.id;
   const moves=new Map();
   for(const x of values)if(x.payload.t==='move'){
     const list=moves.get(x.payload.prev)||[];list.push(x);moves.set(x.payload.prev,list);
   }
-  let conflict=false;
+  let conflict=false,result=null,offers=[],rematch=false;
   while(!game.isGameOver()){
+    if(controls){const end=endAt(values,head,room.host,peer);if(end.conflict){conflict=true;break;}if(end.result){result=end.result;break;}offers=end.offers;}
     const candidates=[];
     for(const x of moves.get(head)||[]){
       const p=x.payload,author=game.turn()==='w'?room.host:peer;
       if(x.event.pubkey!==author||p.n!==entries.length+1)continue;
-      try{candidates.push({x,move:validMove(game,p.from,p.to,p.promotion)});}catch{}
+      try{candidates.push({x,move:validMove(game,p.from,p.to,p.promotion,p.path)});}catch{}
     }
     if(!candidates.length)break;
     if(candidates.length>1){conflict=true;break;}
-    const {x,move}=candidates[0];game.move({from:move.from,to:move.to,...(move.promotion?{promotion:move.promotion}:{})});
-    head=x.event.id;entries.push({...move,message:x.payload.message,id:head,at:x.event.created_at});
+    const {x,move}=candidates[0];game.move({from:move.from,to:move.to,...(move.promotion?{promotion:move.promotion}:{}),...(move.path?{path:move.path}:{})});
+    offers=[];head=x.event.id;entries.push({...move,message:x.payload.message,id:head,at:x.event.created_at});
   }
-  return {game,entries,joins,peer,accepted:true,head,conflict,color,title,names,profileRevs};
+  if(controls&&!conflict&&(result||game.isGameOver())){
+    const rematches=offersAt(values,head,room.host,peer,a=>a==='rematch');
+    rematch=rematches.some(o=>o.accepted);offers=rematch?[]:rematches.filter(o=>!o.closed);
+  }
+  return {game,entries,joins,peer,accepted:true,head,conflict,color,title,names,profileRevs,features,controls,result,offers,rematch,incomingOffer:color&&!conflict?offers.find(o=>o.author!==me)?.id||null:null};
+
 }
-export function mayMove(state){return Boolean(state&&state.accepted&&!state.conflict&&state.color&&state.game.turn()===state.color&&!state.game.isGameOver());}
-export function movePayload(state,from,to,promotion,message){
+export function mayMove(state){return Boolean(state&&state.accepted&&!state.conflict&&state.color&&state.game.turn()===state.color&&!state.result&&!state.game.isGameOver());}
+export function movePayload(state,from,to,promotion,message,path){
   if(!mayMove(state))throw Error('Du bist nicht am Zug');
-  const move=validMove(state.game,from,to,promotion);
-  return {t:'move',n:state.entries.length+1,prev:state.head,from,to,...(move.promotion?{promotion:move.promotion}:{}),message:String(message||'').trim().slice(0,1000)};
+  const move=validMove(state.game,from,to,promotion,path);
+  return {t:'move',n:state.entries.length+1,prev:state.head,from,to,...(move.promotion?{promotion:move.promotion}:{}),...(move.path?{path:move.path}:{}),message:String(message||'').trim().slice(0,1000)};
 }

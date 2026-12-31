@@ -1,4 +1,4 @@
-import { DEFAULT_RELAYS, MAX_EVENTS, makeRoom, normalizeRelays, newIdentity, checkIdentity, openEvent, signPayload, project, movePayload, mayMove, cleanLabel } from './protocol.js';
+import { DEFAULT_RELAYS, MAX_EVENTS, makeRoom, normalizeRelays, newIdentity, checkIdentity, openEvent, signPayload, project, movePayload, mayMove, cleanLabel, rematchRoom } from './protocol.js';
 
 const PREFIX='chess.room.v1.', IDENTITY='chess.identity.v1', ACTIVE='chess.activeRoom.v1', PROFILE='chess.profile.v1';
 export const ROOM_PREFIX=PREFIX;
@@ -24,13 +24,13 @@ export function listRooms(storage){
 export function activeRoom(storage){return storage.getItem(ACTIVE)||'';}
 export function setActiveRoom(storage,topic){if(topic)storage.setItem(ACTIVE,topic);else storage.removeItem(ACTIVE);}
 export function readRoom(storage,topic){const raw=storage.getItem(PREFIX+topic);return raw?JSON.parse(raw):null;}
-export async function createRoom(storage,identity,relays=DEFAULT_RELAYS,title=''){
-  const room=await makeRoom(identity.pubkey);
+export async function createRoom(storage,identity,relays=DEFAULT_RELAYS,title='',variant='chess'){
+  const room=await makeRoom(identity.pubkey,undefined,variant);
   storage.setItem(PREFIX+room.topic,JSON.stringify({room,title:cleanLabel(title),created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
   return room;
 }
 export async function ensureRoom(storage,room,relays=DEFAULT_RELAYS,title=room.title||''){
-  const canonical=await makeRoom(room.host,room.secret);
+  const canonical=await makeRoom(room.host,room.secret,room.variant||'chess',room.expectedPeer||null);
   if(canonical.topic!==room.topic)throw Error('Einladung ungültig');
   return lock(PREFIX+room.topic,async()=>{
     const existing=readRoom(storage,room.topic);
@@ -95,20 +95,22 @@ export class RoomSession {
       // A host never creates a second acceptance, even if a join arrives out of order.
       if(values.some(x=>x.payload.t==='accept'&&x.event.pubkey===this.room.host))return false;
       const join=this.state.joins[0];
-      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id,...(this.profile?{name:this.profile}:{}),...(this.record.title?{title:cleanLabel(this.record.title)}:{})});return true;}
+      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id,features:1,...(this.profile?{name:this.profile}:{}),...(this.record.title?{title:cleanLabel(this.record.title)}:{})});return true;}
     }else if(!this.state.accepted&&!values.some(x=>x.payload.t==='join'&&x.event.pubkey===this.identity.pubkey)){
-      await this.addSigned({t:'join',...(this.profile?{name:this.profile}:{})});return true;
+      await this.addSigned({t:'join',features:1,...(this.profile?{name:this.profile}:{})});return true;
     }
     return false;
   }
   async reconcile(){
     const joined=await this.handshake();
     const st=this.state;
+    let changed=joined;
+    if(st.accepted&&!st.conflict&&st.color&&!st.features[st.color]){await this.addSigned({t:'capabilities',features:1});changed=true;}
     if(st.accepted&&!st.conflict&&st.color&&st.names[st.color]!==this.profile){
       await this.addSigned({t:'profile',name:this.profile,rev:st.profileRevs[st.color]+1});
       return true;
     }
-    return joined;
+    return changed;
   }
   start(){return this.transact(()=>this.reconcile());}
   refresh(){this.profile=profileName(this.storage);return this.transact(()=>this.reconcile());}
@@ -136,12 +138,32 @@ export class RoomSession {
     this.record.receipts[id]=[...urls,relay];return true;
   }
   ack(id,url){return this.transact(()=>this.markReceipt(id,url));}
-  send(expectedHead,from,to,promotion,message){
+  send(expectedHead,from,to,promotion,message,path){
     return this.transact(async()=>{
       if(this.state.head!==expectedHead)throw Error('Partie hat sich geändert. Bitte Zug erneut auswählen.');
-      const fields=movePayload(this.state,from,to,promotion,message);
+      const fields=movePayload(this.state,from,to,promotion,message,path);
       await this.addSigned(fields);return true;
     });
+  }
+  offer(expectedHead,action){
+    return this.transact(async()=>{
+      const st=this.state,ended=Boolean(st.result||st.game.isGameOver());
+      if(st.head!==expectedHead||!st.controls||!st.color||st.conflict||st.rematch||!['draw','resign','rematch'].includes(action)||(action==='rematch')!==ended||st.offers.some(o=>o.author===this.identity.pubkey&&o.action===action))throw Error('Aktion nicht verfügbar');
+      await this.addSigned({t:'offer',prev:st.head,action});return true;
+    });
+  }
+  respond(offer,accept){
+    return this.transact(async()=>{
+      const st=this.state,request=st.offers.find(o=>o.id===offer&&o.author!==this.identity.pubkey);
+      if(!st.controls||!st.color||st.conflict||!request||typeof accept!=='boolean')throw Error('Aktion nicht verfügbar');
+      await this.addSigned({t:'reply',offer,accept});return true;
+    });
+  }
+  async prepareRematch(){
+    const st=this.state;if(!st.rematch||!st.color||st.conflict||!this.record)return null;
+    const room=await rematchRoom(this.room,st);
+    const title=cleanLabel((this.record.title||'').slice(0,55)+' ↻');
+    return ensureRoom(this.storage,room,this.record.relays,title);
   }
   changeRelays(relays){return this.transact(()=>{this.record.relays=normalizeRelays(relays);return true;});}
   clearReceipts(){return this.transact(()=>{this.record.receipts={};return true;});}

@@ -31,6 +31,7 @@
         <div class="board-wrap"><div id="board" class="board" role="grid" data-label="board" aria-label="Schachbrett"></div></div>
         <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div class="player-info"><strong id="bottomName">Weiß</strong><small id="bottomDescription">Lokaler Spieler</small></div><span id="bottomTurn" class="turn-badge" data-i18n="turn">Am Zug</span></div>
         <div class="board-footer"><p id="status" role="status"></p><button id="flip" class="icon-button flip" type="button" data-label="flip" data-title="flip" aria-label="Brett drehen"><span aria-hidden="true">↻</span></button></div>
+        <div id="actionPanel" class="action-panel" hidden><p id="actionText" role="status"></p><div class="button-row"><button id="actionReject" class="quiet" type="button" data-i18n="rejectAction" hidden>Ablehnen</button><button id="actionAccept" class="primary" type="button" data-i18n="acceptAction" hidden>Bestätigen</button><button id="openRematch" class="primary" type="button" data-i18n="openRematch" hidden>Revanche öffnen</button></div></div>
         <div id="quickActions" class="quick-actions" hidden><button id="quickCancel" class="quiet" type="button" data-i18n="cancel">Zurücknehmen</button><button id="quickSend" class="primary" type="button" data-i18n="sendMove">Zug senden</button></div>
       </section>
       <section class="panel conversation" data-label="chat" aria-label="Chat">
@@ -59,6 +60,8 @@
           <div id="roomList" class="room-list"></div>
           <small class="muted" data-i18n="relaySelectHint">Laufende Partien synchronisieren gemeinsam, solange die App aktiv ist.</small>
           <div class="menu-section">
+            <label for="gameVariant" data-i18n="gameVariant">Spielart</label><select id="gameVariant"><option value="chess" data-i18n="chessVariant">Schach</option><option value="draughts" data-i18n="draughtsVariant">Dame (8×8)</option></select>
+            <small id="variantHint" class="muted" data-i18n="draughtsRules" hidden>Schlagzwang und Mehrfachsprünge.</small>
             <label for="gameName" data-i18n="gameName">Name der Partie</label>
             <input id="gameName" type="text" maxlength="60" data-placeholder="gamePlaceholder" placeholder="Z. B. Sonntagsrunde" autocomplete="off">
             <button id="createRoom" class="primary full" type="button" data-i18n="newPrivate">Partie erstellen</button>
@@ -71,6 +74,7 @@
           </div>
           <div id="roomPanel" class="menu-section" hidden>
             <div class="room-info"><div><strong id="roomRole"></strong><p id="roomInfo" class="muted"></p></div><span class="privacy" data-i18n="encrypted">Verschlüsselt</span></div>
+            <div id="gameActions" class="subpanel" hidden><h3 data-i18n="gameActions">Partieaktionen</h3><div id="controlUpgrade" class="muted" data-i18n="controlUpgrade" hidden>Beide Spieler müssen die aktuelle Version verwenden.</div><div class="button-row"><button id="offerDraw" class="quiet" type="button" data-i18n="offerDraw">Remis anbieten</button><button id="offerResign" class="quiet" type="button" data-i18n="offerResign">Aufgeben anfragen</button><button id="offerRematch" class="primary" type="button" data-i18n="offerRematch" hidden>Revanche anbieten</button></div></div>
             <div id="invitePanel" class="subpanel" hidden>
               <label for="inviteLink" data-i18n="privateInvite">Private Einladung</label>
               <input id="inviteLink" readonly spellcheck="false" autocomplete="off">

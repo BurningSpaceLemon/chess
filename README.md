@@ -1,6 +1,6 @@
 # Chess – Schachcafé
 
-Static installable PWA for local chess and private, asynchronous two-player chess. Version 0.3.0 adds a compact game view, message-only chat, named private games, display names, German/English/Russian localization, and platform-specific PWA installation guidance. It retains signed, encrypted room events, one-time role binding, optional move-linked messages and the retryable Nostr relay mesh. Local games from 0.1.0 and private games from 0.2.0 remain separate and compatible.
+Static installable PWA for local chess and private, asynchronous two-player chess. Version 0.3.1 corrects mobile focus zoom by using at least 16 CSS pixels for editable controls and disables accidental double-tap zoom while retaining deliberate pinch zoom and scrolling. Version 0.3.0 adds a compact game view, message-only chat, named private games, display names, German/English/Russian localization, and platform-specific PWA installation guidance. It retains signed, encrypted room events, one-time role binding, optional move-linked messages and the retryable Nostr relay mesh. Local games from 0.1.0 and private games from 0.2.0 remain separate and compatible.
 
 ## Play
 1. Open Menu → Games, choose a game name and create a private game on the first device (White). Copy or share the private invitation link.

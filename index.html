@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#191d19">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="description" content="Chess – ein privates digitales Schachcafé.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
@@ -19,15 +21,41 @@
   <main>
     <section class="intro">
       <div><h1>Dein Spieltisch</h1><p>Ein Zug. Ein paar Worte. Zeit füreinander.</p></div>
-      <span class="local">Lokale Testpartie</span>
+      <span id="modeBadge" class="local">Lokale Partie</span>
     </section>
     <div id="update" class="update" hidden>Eine neue Version ist verfügbar. <button id="reload" type="button">Aktualisieren</button></div>
+    <section class="panel lobby" aria-label="Partien">
+      <div class="lobby-row">
+        <div class="room-picker"><label for="rooms">Deine Partien</label><select id="rooms"><option value="">Lokale Partie</option></select></div>
+        <div class="lobby-actions"><button id="createRoom" class="primary" type="button">Privates Spiel erstellen</button><button id="openInvite" class="quiet" type="button">Einladung öffnen</button></div>
+      </div>
+      <div id="joinForm" class="invite-panel" hidden>
+        <label for="pasteInvite">Einladungslink</label>
+        <div class="link-row"><input id="pasteInvite" type="text" autocomplete="off" spellcheck="false" placeholder="Einladungslink einfügen"><button id="joinRoom" class="primary" type="button">Beitreten</button></div>
+      </div>
+      <div id="roomPanel" class="room-panel" hidden>
+        <div class="room-info"><div><strong id="roomRole"></strong><p id="roomInfo" class="muted"></p></div><div><span class="privacy">Verschlüsselt</span><span id="relayStatus" class="muted relay-status"></span></div></div>
+        <div id="invitePanel" class="invite-panel" hidden>
+          <label for="inviteLink">Privater Einladungslink</label>
+          <div class="link-row"><input id="inviteLink" readonly spellcheck="false" autocomplete="off"><button id="copyInvite" class="quiet" type="button">Kopieren</button><button id="shareInvite" class="primary" type="button">Teilen</button></div>
+          <small class="muted">Nur an deinen Spielpartner senden. Der Link enthält den Schlüssel für diese Partie.</small>
+        </div>
+        <details id="relayDetails">
+          <summary>Relay-Einstellungen</summary>
+          <label for="relayUrls">WebSocket-Relays (eine Adresse pro Zeile)</label>
+          <textarea id="relayUrls" rows="3" spellcheck="false"></textarea>
+          <div class="relay-actions"><button id="saveRelays" class="quiet" type="button">Übernehmen</button><button id="retryRelay" class="quiet" type="button">Neu synchronisieren</button></div>
+          <small class="muted">Mindestens ein gemeinsames Relay muss erreichbar sein. Schlüssel und Spielstände bleiben auf diesem Gerät.</small>
+        </details>
+      </div>
+      <p class="notice" id="notice" role="status" hidden></p>
+    </section>
     <div class="layout">
       <section class="game panel" aria-label="Schachbrett">
-        <div class="player"><span class="avatar darkavatar">♚</span><div><strong>Schwarz</strong><small>Lokaler Spieler</small></div><span id="black-turn" class="turn-badge" hidden>Am Zug</span></div>
+        <div class="player"><span id="topAvatar" class="avatar darkavatar">♚</span><div><strong id="topName">Schwarz</strong><small id="topDescription">Lokaler Spieler</small></div><span id="topTurn" class="turn-badge" hidden>Am Zug</span></div>
         <div class="board-wrap"><div id="board" class="board" role="grid" aria-label="Schachbrett"></div></div>
-        <div class="player bottom-player"><span class="avatar">♔</span><div><strong>Weiß</strong><small>Lokaler Spieler</small></div><span id="white-turn" class="turn-badge">Am Zug</span></div>
-        <div class="board-controls"><button id="flip" class="quiet">Brett drehen</button><button id="reset" class="quiet">Neue Partie</button></div>
+        <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div><strong id="bottomName">Weiß</strong><small id="bottomDescription">Lokaler Spieler</small></div><span id="bottomTurn" class="turn-badge">Am Zug</span></div>
+        <div class="board-controls"><button id="flip" class="quiet" type="button">Brett drehen</button><button id="reset" class="quiet" type="button">Neue lokale Partie</button></div>
       </section>
       <aside class="side">
         <section class="panel conversation">
@@ -40,8 +68,8 @@
           <div id="promotionRow" hidden><label for="promotion">Umwandlung</label><select id="promotion"><option value="q">Dame</option><option value="r">Turm</option><option value="b">Läufer</option><option value="n">Springer</option></select></div>
           <label for="message">Nachricht (optional)</label>
           <textarea id="message" rows="3" maxlength="1000" placeholder="Ein paar Worte zum Zug…"></textarea>
-          <div class="confirm-row"><button id="cancel" class="quiet" disabled>Zurücknehmen</button><button id="send" class="primary" disabled>Zug bestätigen</button></div>
-          <small class="muted">Text wird nur zusammen mit einem legalen Zug gespeichert. Noch keine Online-Übertragung.</small>
+          <div class="confirm-row"><button id="cancel" class="quiet" type="button" disabled>Zurücknehmen</button><button id="send" class="primary" type="button" disabled>Zug bestätigen</button></div>
+          <small id="composerHint" class="muted">Text wird nur zusammen mit einem legalen Zug gespeichert.</small>
         </section>
       </aside>
     </div>

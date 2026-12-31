@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#191d19">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'none'">
-  <meta name="description" content="Chess – ein privates digitales Schachcafé.">
+  <meta name="description" content="Chess – a private digital chess café.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
@@ -15,66 +15,102 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="./" aria-label="Chess Startseite"><span class="mark">♞</span><span>chess<span class="dot">.</span></span></a>
-    <div class="top-actions"><span id="network" class="network">Online</span><button id="install" class="quiet" hidden>Installieren</button></div>
+    <button id="brand" class="brand" type="button" aria-label="Chess"><span class="mark">♞</span><span>chess<span class="dot">.</span></span></button>
+    <button id="roomTitle" class="room-title" type="button" data-label="changeGame" aria-label="Partie wechseln"><span id="activeTitle">Lokale Partie</span><span class="chevron" aria-hidden="true">⌄</span></button>
+    <div class="top-actions">
+      <span id="network" class="network" role="status" title="Online"><span class="connection-dot"></span><span id="networkText">Online</span></span>
+      <button id="menuOpen" class="icon-button menu-button" type="button" data-label="menu" aria-label="Menü" aria-expanded="false" aria-controls="menuDialog"><span aria-hidden="true" class="hamburger"></span></button>
+    </div>
   </header>
   <main>
-    <section class="intro">
-      <div><h1>Dein Spieltisch</h1><p>Ein Zug. Ein paar Worte. Zeit füreinander.</p></div>
-      <span id="modeBadge" class="local">Lokale Partie</span>
-    </section>
-    <div id="update" class="update" hidden>Eine neue Version ist verfügbar. <button id="reload" type="button">Aktualisieren</button></div>
-    <section class="panel lobby" aria-label="Partien">
-      <div class="lobby-row">
-        <div class="room-picker"><label for="rooms">Deine Partien</label><select id="rooms"><option value="">Lokale Partie</option></select></div>
-        <div class="lobby-actions"><button id="createRoom" class="primary" type="button">Privates Spiel erstellen</button><button id="openInvite" class="quiet" type="button">Einladung öffnen</button></div>
-      </div>
-      <div id="joinForm" class="invite-panel" hidden>
-        <label for="pasteInvite">Einladungslink</label>
-        <div class="link-row"><input id="pasteInvite" type="text" autocomplete="off" spellcheck="false" placeholder="Einladungslink einfügen"><button id="joinRoom" class="primary" type="button">Beitreten</button></div>
-      </div>
-      <div id="roomPanel" class="room-panel" hidden>
-        <div class="room-info"><div><strong id="roomRole"></strong><p id="roomInfo" class="muted"></p></div><div><span class="privacy">Verschlüsselt</span><span id="relayStatus" class="muted relay-status"></span></div></div>
-        <div id="invitePanel" class="invite-panel" hidden>
-          <label for="inviteLink">Privater Einladungslink</label>
-          <div class="link-row"><input id="inviteLink" readonly spellcheck="false" autocomplete="off"><button id="copyInvite" class="quiet" type="button">Kopieren</button><button id="shareInvite" class="primary" type="button">Teilen</button></div>
-          <small class="muted">Nur an deinen Spielpartner senden. Der Link enthält den Schlüssel für diese Partie.</small>
-        </div>
-        <details id="relayDetails">
-          <summary>Relay-Einstellungen</summary>
-          <label for="relayUrls">WebSocket-Relays (eine Adresse pro Zeile)</label>
-          <textarea id="relayUrls" rows="3" spellcheck="false"></textarea>
-          <div class="relay-actions"><button id="saveRelays" class="quiet" type="button">Übernehmen</button><button id="retryRelay" class="quiet" type="button">Neu synchronisieren</button></div>
-          <small class="muted">Mindestens ein gemeinsames Relay muss erreichbar sein. Schlüssel und Spielstände bleiben auf diesem Gerät.</small>
-        </details>
-      </div>
-      <p class="notice" id="notice" role="status" hidden></p>
-    </section>
+    <div id="update" class="update" hidden><span data-i18n="updateAvailable">Neue Version verfügbar</span><button id="reload" type="button" data-i18n="update">Aktualisieren</button></div>
+    <p id="notice" class="notice play-notice" role="status" hidden></p>
     <div class="layout">
-      <section class="game panel" aria-label="Schachbrett">
-        <div class="player"><span id="topAvatar" class="avatar darkavatar">♚</span><div><strong id="topName">Schwarz</strong><small id="topDescription">Lokaler Spieler</small></div><span id="topTurn" class="turn-badge" hidden>Am Zug</span></div>
-        <div class="board-wrap"><div id="board" class="board" role="grid" aria-label="Schachbrett"></div></div>
-        <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div><strong id="bottomName">Weiß</strong><small id="bottomDescription">Lokaler Spieler</small></div><span id="bottomTurn" class="turn-badge">Am Zug</span></div>
-        <div class="board-controls"><button id="flip" class="quiet" type="button">Brett drehen</button><button id="reset" class="quiet" type="button">Neue lokale Partie</button></div>
+      <section class="game panel" data-label="board" aria-label="Schachbrett">
+        <div class="player"><span id="topAvatar" class="avatar darkavatar">♚</span><div class="player-info"><strong id="topName">Schwarz</strong><small id="topDescription">Lokaler Spieler</small></div><span id="topTurn" class="turn-badge" data-i18n="turn" hidden>Am Zug</span></div>
+        <div class="board-wrap"><div id="board" class="board" role="grid" data-label="board" aria-label="Schachbrett"></div></div>
+        <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div class="player-info"><strong id="bottomName">Weiß</strong><small id="bottomDescription">Lokaler Spieler</small></div><span id="bottomTurn" class="turn-badge" data-i18n="turn">Am Zug</span></div>
+        <div class="board-footer"><p id="status" role="status"></p><button id="flip" class="icon-button flip" type="button" data-label="flip" data-title="flip" aria-label="Brett drehen"><span aria-hidden="true">↻</span></button></div>
+        <div id="quickActions" class="quick-actions" hidden><button id="quickCancel" class="quiet" type="button" data-i18n="cancel">Zurücknehmen</button><button id="quickSend" class="primary" type="button" data-i18n="sendMove">Zug senden</button></div>
       </section>
-      <aside class="side">
-        <section class="panel conversation">
-          <div class="panel-head"><h2>Am Brett</h2><span id="count" class="muted">0 Züge</span></div>
-          <div id="history" class="history" role="log" aria-live="polite"></div>
-        </section>
-        <section class="panel composer">
-          <div class="panel-head"><h2>Dein nächster Zug</h2></div>
-          <p id="status" role="status">Wähle eine Figur und ein Zielfeld.</p>
-          <div id="promotionRow" hidden><label for="promotion">Umwandlung</label><select id="promotion"><option value="q">Dame</option><option value="r">Turm</option><option value="b">Läufer</option><option value="n">Springer</option></select></div>
-          <label for="message">Nachricht (optional)</label>
-          <textarea id="message" rows="3" maxlength="1000" placeholder="Ein paar Worte zum Zug…"></textarea>
-          <div class="confirm-row"><button id="cancel" class="quiet" type="button" disabled>Zurücknehmen</button><button id="send" class="primary" type="button" disabled>Zug bestätigen</button></div>
-          <small id="composerHint" class="muted">Text wird nur zusammen mit einem legalen Zug gespeichert.</small>
-        </section>
-      </aside>
+      <section class="panel conversation" data-label="chat" aria-label="Chat">
+        <div class="chat-head"><h2 data-i18n="chat">Chat</h2><span id="chatPrivacy" class="chat-privacy" data-i18n="local">Lokal</span></div>
+        <div id="history" class="chat-log" role="log" aria-live="polite"></div>
+        <div class="composer">
+          <div id="promotionRow" class="promotion" hidden><label for="promotion" data-i18n="promotion">Umwandlung</label><select id="promotion"><option value="q" data-i18n="queen">Dame</option><option value="r" data-i18n="rook">Turm</option><option value="b" data-i18n="bishop">Läufer</option><option value="n" data-i18n="knight">Springer</option></select></div>
+          <label for="message" class="visually-hidden" data-i18n="optionalMessage">Nachricht (optional)</label>
+          <textarea id="message" rows="2" maxlength="1000" data-placeholder="messagePlaceholder" placeholder="Schreib etwas …"></textarea>
+          <div class="composer-actions"><span id="composerHint" class="muted hint" data-i18n="moveRequired">Eine Nachricht wird nur zusammen mit einem Zug gesendet.</span><button id="cancel" class="quiet" type="button" data-i18n="cancel" hidden>Zurücknehmen</button><button id="send" class="primary" type="button" disabled data-i18n="sendMove">Zug senden</button></div>
+        </div>
+      </section>
     </div>
-    <footer><span>Chess · <span id="release">Version wird geladen</span></span><span id="offlineStatus">PWA wird vorbereitet</span></footer>
   </main>
+  <dialog id="menuDialog" class="menu-dialog" aria-labelledby="menuHeading">
+    <div class="menu-shell">
+      <div class="menu-head"><h2 id="menuHeading" data-i18n="menu">Menü</h2><button id="menuClose" class="icon-button close-button" type="button" data-label="close" aria-label="Schließen">×</button></div>
+      <nav class="tabs" data-label="menu" aria-label="Menü">
+        <button type="button" data-tab="games" class="tab active" aria-pressed="true" data-i18n="games">Partien</button>
+        <button type="button" data-tab="profile" class="tab" aria-pressed="false" data-i18n="profile">Profil</button>
+        <button type="button" data-tab="app" class="tab" aria-pressed="false" data-i18n="app">App</button>
+      </nav>
+      <div class="menu-scroll">
+        <section id="tab-games" class="menu-content">
+          <h3 data-i18n="yourGames">Deine Partien</h3>
+          <div id="roomList" class="room-list"></div>
+          <small class="muted" data-i18n="relaySelectHint">Andere Partien synchronisieren, sobald du sie öffnest.</small>
+          <div class="menu-section">
+            <label for="gameName" data-i18n="gameName">Name der Partie</label>
+            <input id="gameName" type="text" maxlength="60" data-placeholder="gamePlaceholder" placeholder="Z. B. Sonntagsrunde" autocomplete="off">
+            <button id="createRoom" class="primary full" type="button" data-i18n="newPrivate">Partie erstellen</button>
+            <button id="openInvite" class="quiet full" type="button" data-i18n="openInvite">Einladung öffnen</button>
+            <div id="joinForm" class="subpanel" hidden>
+              <label for="pasteInvite" data-i18n="invitation">Einladungslink</label>
+              <input id="pasteInvite" type="text" autocomplete="off" spellcheck="false" data-placeholder="pasteInvite" placeholder="Einladungslink einfügen">
+              <button id="joinRoom" class="primary full" type="button" data-i18n="join">Beitreten</button>
+            </div>
+          </div>
+          <div id="roomPanel" class="menu-section" hidden>
+            <div class="room-info"><div><strong id="roomRole"></strong><p id="roomInfo" class="muted"></p></div><span class="privacy" data-i18n="encrypted">Verschlüsselt</span></div>
+            <div id="invitePanel" class="subpanel" hidden>
+              <label for="inviteLink" data-i18n="privateInvite">Private Einladung</label>
+              <input id="inviteLink" readonly spellcheck="false" autocomplete="off">
+              <div class="button-row"><button id="copyInvite" class="quiet" type="button" data-i18n="copy">Kopieren</button><button id="shareInvite" class="primary" type="button" data-i18n="share">Teilen</button></div>
+              <small class="muted" data-i18n="inviteHint">Nur an deinen Spielpartner senden. Der Link enthält den Spielschlüssel.</small>
+            </div>
+          </div>
+          <button id="reset" class="quiet full" type="button" data-i18n="reset">Neue lokale Partie</button>
+        </section>
+        <section id="tab-profile" class="menu-content" hidden>
+          <div class="profile-intro"><h3 data-i18n="profileIntro">Dein Spieltisch</h3><p data-i18n="tagline">Ein Zug. Ein paar Worte. Zeit füreinander.</p></div>
+          <div class="menu-section">
+            <label for="profileName" data-i18n="name">Dein Name</label>
+            <input id="profileName" type="text" maxlength="40" autocomplete="nickname" data-placeholder="namePlaceholder" placeholder="Dein Anzeigename">
+            <button id="saveProfile" class="primary full" type="button" data-i18n="save">Speichern</button>
+            <small class="muted" data-i18n="profileHint">Dein Name wird im Spiel verschlüsselt übertragen. Die Spieleridentität bleibt auf diesem Gerät.</small>
+            <div class="identity"><span data-i18n="identity">Spieler-ID</span><code id="identity">…</code></div>
+          </div>
+          <div class="menu-section"><label for="language" data-i18n="language">Sprache</label><select id="language"><option value="de">Deutsch</option><option value="en">English</option><option value="ru">Русский</option></select></div>
+        </section>
+        <section id="tab-app" class="menu-content" hidden>
+          <div class="install-card">
+            <span id="deviceType" class="privacy"></span><h3 data-i18n="installTitle">Auf dem Homescreen</h3>
+            <button id="install" class="primary full" type="button" data-i18n="installButton">App installieren</button>
+            <p id="installHint" class="muted"></p>
+            <div id="installGuide" class="subpanel" hidden><p id="installGuideText"></p><small id="installExtra" class="muted" hidden></small></div>
+          </div>
+          <div id="relayPanel" class="menu-section" hidden>
+            <h3 data-i18n="relaySettings">Relay-Einstellungen</h3><p id="relayStatus" class="muted"></p>
+            <label for="relayUrls" data-i18n="relayList">WebSocket-Relays (eine Adresse pro Zeile)</label>
+            <textarea id="relayUrls" rows="3" spellcheck="false"></textarea>
+            <div class="button-row"><button id="saveRelays" class="quiet" type="button" data-i18n="apply">Übernehmen</button><button id="retryRelay" class="quiet" type="button" data-i18n="resync">Neu synchronisieren</button></div>
+            <small class="muted" data-i18n="relayHint">Mindestens ein gemeinsames Relay muss erreichbar sein.</small>
+          </div>
+          <div class="app-footer"><span><span data-i18n="version">Version</span> <span id="release"></span></span><span id="offlineStatus" data-i18n="preparing">PWA wird vorbereitet</span></div>
+        </section>
+      </div>
+      <p class="notice menu-notice" id="menuNotice" role="status" hidden></p>
+    </div>
+  </dialog>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

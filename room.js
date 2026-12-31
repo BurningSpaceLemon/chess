@@ -1,6 +1,6 @@
-import { DEFAULT_RELAYS, MAX_EVENTS, makeRoom, normalizeRelays, newIdentity, checkIdentity, openEvent, signPayload, project, movePayload, mayMove } from './protocol.js';
+import { DEFAULT_RELAYS, MAX_EVENTS, makeRoom, normalizeRelays, newIdentity, checkIdentity, openEvent, signPayload, project, movePayload, mayMove, cleanLabel } from './protocol.js';
 
-const PREFIX='chess.room.v1.', IDENTITY='chess.identity.v1', ACTIVE='chess.activeRoom.v1';
+const PREFIX='chess.room.v1.', IDENTITY='chess.identity.v1', ACTIVE='chess.activeRoom.v1', PROFILE='chess.profile.v1';
 export const ROOM_PREFIX=PREFIX;
 const lock=async(name,fn)=>globalThis.navigator?.locks?.request ? navigator.locks.request(name,fn) : fn();
 export async function identityFor(storage){
@@ -10,36 +10,38 @@ export async function identityFor(storage){
     const identity=newIdentity();storage.setItem(IDENTITY,JSON.stringify(identity));return identity;
   });
 }
+export function profileName(storage){return cleanLabel(storage.getItem(PROFILE),40);}
+export function saveProfileName(storage,name){const clean=cleanLabel(name,40);storage.setItem(PROFILE,clean);return clean;}
 export function listRooms(storage){
   const list=[];
   for(let i=0;i<storage.length;i++){
     const key=storage.key(i);
     if(!key?.startsWith(PREFIX))continue;
-    try{const r=JSON.parse(storage.getItem(key));if(r.room.topic===key.slice(PREFIX.length))list.push({room:r.room,created:r.created||0,relays:r.relays});}catch{}
+    try{const r=JSON.parse(storage.getItem(key));if(r.room.topic===key.slice(PREFIX.length))list.push({room:r.room,created:r.created||0,relays:r.relays,title:cleanLabel(r.title)});}catch{}
   }
   return list.sort((a,b)=>b.created-a.created);
 }
 export function activeRoom(storage){return storage.getItem(ACTIVE)||'';}
 export function setActiveRoom(storage,topic){if(topic)storage.setItem(ACTIVE,topic);else storage.removeItem(ACTIVE);}
 export function readRoom(storage,topic){const raw=storage.getItem(PREFIX+topic);return raw?JSON.parse(raw):null;}
-export async function createRoom(storage,identity,relays=DEFAULT_RELAYS){
+export async function createRoom(storage,identity,relays=DEFAULT_RELAYS,title=''){
   const room=await makeRoom(identity.pubkey);
-  storage.setItem(PREFIX+room.topic,JSON.stringify({room,created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
+  storage.setItem(PREFIX+room.topic,JSON.stringify({room,title:cleanLabel(title),created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
   return room;
 }
-export async function ensureRoom(storage,room,relays=DEFAULT_RELAYS){
+export async function ensureRoom(storage,room,relays=DEFAULT_RELAYS,title=room.title||''){
   const canonical=await makeRoom(room.host,room.secret);
   if(canonical.topic!==room.topic)throw Error('Einladung ungültig');
   return lock(PREFIX+room.topic,async()=>{
     const existing=readRoom(storage,room.topic);
     if(existing)return existing.room;
-    storage.setItem(PREFIX+room.topic,JSON.stringify({room:canonical,created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
+    storage.setItem(PREFIX+room.topic,JSON.stringify({room:canonical,title:cleanLabel(title),created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
     return canonical;
   });
 }
 export class RoomSession {
   constructor(storage,room,identity,{onChange=()=>{},onError=()=>{}}={}){
-    this.storage=storage;this.room=room;this.identity=identity;this.onChange=onChange;this.onError=onError;
+    this.storage=storage;this.room=room;this.identity=identity;this.onChange=onChange;this.onError=onError; this.profile=profileName(storage);
     this.decoded=new Map();this.record=null;this.state=project(room,this.decoded,identity.pubkey);this.tail=Promise.resolve();this.closed=false;
   }
   async load(){
@@ -63,7 +65,8 @@ export class RoomSession {
       // Re-read durable state under the per-room lock, including other tabs' writes.
       try{
         await this.load();
-        const changed=await fn()||false;
+        let changed=await fn()||false;
+        if(this.state.title&&this.record.title!==this.state.title){this.record.title=this.state.title;changed=true;}
         if(changed)this.save();
         this.refreshState();
         if(!this.closed)this.onChange(this);
@@ -92,14 +95,24 @@ export class RoomSession {
       // A host never creates a second acceptance, even if a join arrives out of order.
       if(values.some(x=>x.payload.t==='accept'&&x.event.pubkey===this.room.host))return false;
       const join=this.state.joins[0];
-      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id});return true;}
+      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id,...(this.profile?{name:this.profile}:{}),...(this.record.title?{title:cleanLabel(this.record.title)}:{})});return true;}
     }else if(!this.state.accepted&&!values.some(x=>x.payload.t==='join'&&x.event.pubkey===this.identity.pubkey)){
-      await this.addSigned({t:'join'});return true;
+      await this.addSigned({t:'join',...(this.profile?{name:this.profile}:{})});return true;
     }
     return false;
   }
-  start(){return this.transact(()=>this.handshake());}
-  refresh(){return this.transact(()=>this.handshake());}
+  async reconcile(){
+    const joined=await this.handshake();
+    const st=this.state;
+    if(st.accepted&&!st.conflict&&st.color&&st.names[st.color]!==this.profile){
+      await this.addSigned({t:'profile',name:this.profile,rev:st.profileRevs[st.color]+1});
+      return true;
+    }
+    return joined;
+  }
+  start(){return this.transact(()=>this.reconcile());}
+  refresh(){this.profile=profileName(this.storage);return this.transact(()=>this.reconcile());}
+  setProfile(name){this.profile=cleanLabel(name,40);return this.transact(()=>this.reconcile());}
   receive(event,relay){
     return this.transact(async()=>{
       if(!event||typeof event.id!=='string')return false;
@@ -113,7 +126,7 @@ export class RoomSession {
       this.decoded.set(opened.event.id,opened);
       this.record.events[opened.event.id]=opened.event;
       this.markReceipt(opened.event.id,relay);
-      this.refreshState();await this.handshake();return true;
+      this.refreshState();await this.reconcile();return true;
     });
   }
   markReceipt(id,relay){

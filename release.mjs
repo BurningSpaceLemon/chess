@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 const version=JSON.parse(readFileSync('package.json','utf8')).version;
-const core=['index.html','styles.css','app.js','game.js','protocol.js','room.js','relay.js','manifest.webmanifest','vendor/chess.js','vendor/nostr-sign.js','fonts/chess-pieces.ttf','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png'];
+const core=['index.html','styles.css','app.js','game.js','protocol.js','room.js','relay.js','i18n.js','manifest.webmanifest','vendor/chess.js','vendor/nostr-sign.js','fonts/chess-pieces.ttf','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png'];
 const hash=createHash('sha256');for(const file of [...core,'package.json','release.mjs'].sort()){hash.update(file+'\0');hash.update(readFileSync(file));hash.update('\0');}
 const build=hash.digest('hex').slice(0,12), release={name:'Chess – Schachcafé',version,build};
 writeFileSync('version.json',JSON.stringify(release,null,2)+'\n');

@@ -38,6 +38,15 @@ export function listRooms(storage){
   }
   return list.sort((a,b)=>b.created-a.created);
 }
+// Legacy practice data is deliberately untouched until the user confirms cleanup.
+export const LEGACY_PRACTICE_KEYS=Object.freeze(['chess.local.v1','chess.local.draughts.v1','chess.draft.v1','chess.draft.v1.draughts']);
+export function hasLegacyPractice(storage){return LEGACY_PRACTICE_KEYS.some(key=>storage.getItem(key)!==null);}
+export function clearLegacyPractice(storage){for(const key of LEGACY_PRACTICE_KEYS)storage.removeItem(key);}
+export function nextActiveRoom(storage){return listRooms(storage).find(record=>!record.archived)?.room.topic||'';}
+export function rememberedPrivateRoom(storage){
+  const topic=activeRoom(storage);
+  return /^[a-f0-9]{64}$/.test(topic)&&readRoom(storage,topic)?topic:nextActiveRoom(storage);
+}
 export function activeRoom(storage){return storage.getItem(ACTIVE)||'';}
 export function setActiveRoom(storage,topic){if(topic)storage.setItem(ACTIVE,topic);else storage.removeItem(ACTIVE);}
 export function readRoom(storage,topic){const raw=isDeleted(storage,topic)?null:storage.getItem(PREFIX+topic);return raw?JSON.parse(raw):null;}

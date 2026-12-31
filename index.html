@@ -16,7 +16,7 @@
 <body>
   <header class="top">
     <button id="brand" class="brand" type="button" aria-label="Chess"><span class="mark">♞</span><span>chess<span class="dot">.</span></span></button>
-    <button id="roomTitle" class="room-title" type="button" data-label="changeGame" aria-label="Partie wechseln"><span id="activeTitle">Lokale Partie</span><span class="chevron" aria-hidden="true">⌄</span></button>
+    <button id="roomTitle" class="room-title" type="button" data-label="changeGame" aria-label="Partie wechseln"><span id="activeTitle">Partien</span><span class="chevron" aria-hidden="true">⌄</span></button>
     <div class="top-actions">
       <span id="network" class="network" role="status" title="Online"><span class="connection-dot"></span><span id="networkText">Online</span></span>
       <button id="menuOpen" class="icon-button menu-button" type="button" data-label="menu" aria-label="Menü" aria-expanded="false" aria-controls="menuDialog"><span aria-hidden="true" class="hamburger"></span></button>
@@ -25,17 +25,26 @@
   <main>
     <div id="update" class="update" hidden><span data-i18n="updateAvailable">Neue Version verfügbar</span><button id="reload" type="button" data-i18n="update">Aktualisieren</button></div>
     <p id="notice" class="notice play-notice" role="status" hidden></p>
-    <div class="layout">
+    <section id="welcome" class="panel welcome">
+      <span class="welcome-mark" aria-hidden="true">♞</span>
+      <h1 data-i18n="noGameOpen">Keine Partie geöffnet</h1>
+      <div class="welcome-actions">
+        <button id="welcomeCreate" class="primary full" type="button" data-i18n="newPrivate">Partie erstellen</button>
+        <button id="welcomeJoin" class="quiet full" type="button" data-i18n="openInvite">Einladung öffnen</button>
+        <button id="welcomeGames" class="quiet full" type="button" data-i18n="yourGames" hidden>Deine Partien</button>
+      </div>
+    </section>
+    <div id="playLayout" class="layout" hidden>
       <section id="gamePanel" class="game panel" data-label="board" aria-label="Schachbrett">
-        <div class="player"><span id="topAvatar" class="avatar darkavatar">♚</span><div class="player-info"><strong id="topName">Schwarz</strong><small id="topDescription">Lokaler Spieler</small></div><span id="topTurn" class="turn-badge" data-i18n="turn" hidden>Am Zug</span></div>
+        <div class="player"><span id="topAvatar" class="avatar darkavatar">♚</span><div class="player-info"><strong id="topName">Schwarz</strong><small id="topDescription">–</small></div><span id="topTurn" class="turn-badge" data-i18n="turn" hidden>Am Zug</span></div>
         <div class="board-wrap"><div id="board" class="board" role="grid" data-label="board" aria-label="Schachbrett"></div></div>
-        <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div class="player-info"><strong id="bottomName">Weiß</strong><small id="bottomDescription">Lokaler Spieler</small></div><span id="bottomTurn" class="turn-badge" data-i18n="turn">Am Zug</span></div>
+        <div class="player bottom-player"><span id="bottomAvatar" class="avatar">♔</span><div class="player-info"><strong id="bottomName">Weiß</strong><small id="bottomDescription">–</small></div><span id="bottomTurn" class="turn-badge" data-i18n="turn">Am Zug</span></div>
         <div class="board-footer"><button id="toggleFinalBoard" class="quiet" type="button" hidden data-i18n="showFinalBoard">Brett anzeigen</button><p id="status" role="status"></p><button id="flip" class="icon-button flip" type="button" data-label="flip" data-title="flip" aria-label="Brett drehen"><span aria-hidden="true">↻</span></button></div>
         <div id="actionPanel" class="action-panel" hidden><p id="actionText" role="status"></p><div class="button-row"><button id="actionReject" class="quiet" type="button" data-i18n="rejectAction" hidden>Ablehnen</button><button id="actionAccept" class="primary" type="button" data-i18n="acceptAction" hidden>Bestätigen</button><button id="openRematch" class="primary" type="button" data-i18n="openRematch" hidden>Revanche öffnen</button></div></div>
         <div id="quickActions" class="quick-actions" hidden><button id="quickCancel" class="quiet" type="button" data-i18n="cancel">Zurücknehmen</button><button id="quickSend" class="primary" type="button" data-i18n="sendMove">Zug senden</button></div>
       </section>
       <section class="panel conversation" data-label="chat" aria-label="Chat">
-        <div class="chat-head"><h2 data-i18n="chat">Chat</h2><span id="chatPrivacy" class="chat-privacy" data-i18n="local">Lokal</span></div>
+        <div class="chat-head"><h2 data-i18n="chat">Chat</h2><span id="chatPrivacy" class="chat-privacy" data-i18n="encrypted">Verschlüsselt</span></div>
         <div id="history" class="chat-log" role="log" aria-live="polite"></div>
         <div id="composer" class="composer">
           <div id="promotionRow" class="promotion" hidden><label for="promotion" data-i18n="promotion">Umwandlung</label><select id="promotion"><option value="q" data-i18n="queen">Dame</option><option value="r" data-i18n="rook">Turm</option><option value="b" data-i18n="bishop">Läufer</option><option value="n" data-i18n="knight">Springer</option></select></div>
@@ -66,7 +75,7 @@
           <div id="roomList" class="room-list"></div>
           <details id="archiveSection" class="archive-section"><summary><span data-i18n="archive">Archiv</span> <span id="archiveCount">0</span></summary><div id="archiveList" class="room-list"></div><small class="muted" data-i18n="archiveHint">Archivierte Partien bleiben auf diesem Gerät erhalten.</small></details>
           <small class="muted" data-i18n="relaySelectHint">Laufende Partien synchronisieren gemeinsam, solange die App aktiv ist.</small>
-          <div class="menu-section">
+          <div id="newGameSection" class="menu-section">
             <label for="gameVariant" data-i18n="gameVariant">Spielart</label><select id="gameVariant"><option value="chess" data-i18n="chessVariant">Schach</option><option value="draughts" data-i18n="draughtsVariant">Dame (8×8)</option></select>
             <small id="variantHint" class="muted" data-i18n="draughtsRules" hidden>Schlagzwang und Mehrfachsprünge.</small>
             <label for="gameName" data-i18n="gameName">Name der Partie</label>
@@ -89,7 +98,6 @@
               <small class="muted" data-i18n="inviteHint">Nur an deinen Spielpartner senden. Der Link enthält den Spielschlüssel.</small>
             </div>
           </div>
-          <button id="reset" class="quiet full" type="button" data-i18n="reset">Neue lokale Partie</button>
         </section>
         <section id="tab-profile" class="menu-content" hidden>
           <div class="profile-intro"><h3 data-i18n="profileIntro">Dein Spieltisch</h3><p data-i18n="tagline">Ein Zug. Ein paar Worte. Zeit füreinander.</p></div>
@@ -123,6 +131,10 @@
             <textarea id="relayUrls" rows="3" spellcheck="false"></textarea>
             <div class="button-row"><button id="saveRelays" class="quiet" type="button" data-i18n="apply">Übernehmen</button><button id="retryRelay" class="quiet" type="button" data-i18n="resync">Neu synchronisieren</button></div>
             <small class="muted" data-i18n="relayHint">Mindestens ein gemeinsames Relay muss erreichbar sein.</small>
+          </div>
+          <div id="legacyPractice" class="menu-section" hidden>
+            <button id="deletePractice" class="quiet full" type="button" data-i18n="deletePractice">Alte lokale Partien löschen</button>
+            <small class="muted" data-i18n="deletePracticeHint">Nur frühere lokale Übungspartien und ihre Entwürfe. Private Partien bleiben erhalten.</small>
           </div>
           <div class="app-footer"><span><span data-i18n="version">Version</span> <span id="release"></span></span><span id="offlineStatus" data-i18n="preparing">PWA wird vorbereitet</span></div>
         </section>

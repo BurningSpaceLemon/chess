@@ -91,3 +91,24 @@ test('delete only archived games, does not delete opponent or identity, tombston
  assert.deepEqual(await identityFor(ws),w);assert(readRoom(bs,room.topic));assert.equal(c.state.accepted,true);
  await assert.rejects(ensureRoom(ws,room));await assert.rejects(a.refresh());
 });
+test('retired local games can be purged without changing any private room, private draft or identity',async()=>{
+ const {ws,room}=await pair();
+ const {hasLegacyPractice,clearLegacyPractice,LEGACY_PRACTICE_KEYS,setActiveRoom,rememberedPrivateRoom}=await import('../room.js');
+ const key='chess.draft.v1.'+room.topic;
+ ws.setItem(key,'private draft');
+ const record=readRoom(ws,room.topic),id=ws.getItem('chess.identity.v1');
+ for(const k of LEGACY_PRACTICE_KEYS)ws.setItem(k,'legacy data');
+ setActiveRoom(ws,'local-draughts');
+ assert.equal(rememberedPrivateRoom(ws),room.topic);
+ assert(hasLegacyPractice(ws));
+ clearLegacyPractice(ws);
+ assert(!hasLegacyPractice(ws));assert.deepEqual(readRoom(ws,room.topic),record);
+ assert.equal(ws.getItem(key),'private draft');assert.equal(ws.getItem('chess.identity.v1'),id);
+});
+test('no local fallback or archived game selected automatically when no private active game exists',async()=>{
+ const {ws,room,a}=await pair();
+ const {setActiveRoom,rememberedPrivateRoom,nextActiveRoom}=await import('../room.js');
+ setActiveRoom(ws,'local-draughts');await a.setArchived(true);
+ assert.equal(rememberedPrivateRoom(ws),'');assert.equal(nextActiveRoom(ws),'');
+ setActiveRoom(ws,room.topic);assert.equal(rememberedPrivateRoom(ws),room.topic); // explicitly opened archive
+});

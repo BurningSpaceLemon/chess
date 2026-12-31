@@ -1,1 +1,1 @@
-export const RELEASE = {"name":"Chess – Schachcafé","version":"0.3.2","build":"ba586a36ddc3"};
+export const RELEASE = {"name":"Chess – Schachcafé","version":"0.3.3","build":"07cb9406d33a"};

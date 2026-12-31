@@ -3,7 +3,7 @@ import { replay, validMove, squareFor } from './game.js';
 import { RELEASE } from './release.js';
 import { DEFAULT_RELAYS, inviteCode, parseInvite, normalizeRelays, cleanLabel } from './protocol.js';
 import { ROOM_PREFIX, RoomSession, identityFor, profileName, saveProfileName, listRooms, activeRoom, setActiveRoom, readRoom, createRoom, ensureRoom } from './room.js';
-import { RelayMesh } from './relay.js';
+import { RelayMesh, RelayPool } from './relay.js';
 import { detectLanguage, translate, deviceType, LANGS } from './i18n.js';
 import { SETTINGS_KEY, TURN_PREFIX, defaults, readSettings, readTurn, observeTurn, dueTopics, notificationTag } from './notifications.js';
 
@@ -17,6 +17,7 @@ const t=(key,vars)=>translate(lang,key,vars);
 const colorName=c=>t(c==='w'?'white':'black');
 let localEntries=[],localGame=new Chess(),game=localGame,entries=localEntries;
 let selection=null,pending=null,flip=false,storageError=false,busy=false;
+const relayPool=new RelayPool(),savedSessions=new Map();
 let identity=null,session=null,mesh=null,roomStatus={total:0,connected:0,ready:0,failed:0},lastHead=null,lastRelays='';
 let activeTab='games',noticeState=null,chatSignature='',chatTopic=null,offlineKey='preparing';
 let installPrompt=null,installedThisSession=false;
@@ -81,12 +82,13 @@ function trackTurn(s,baseline=false){
   }catch{}
   refreshTurnBadge();
 }
-async function seedSavedTurns(){
+async function syncSavedRooms(){
   if(!identity)return;
-  try{for(const entry of listRooms(localStorage)){
-    const cached=new RoomSession(localStorage,entry.room,identity);
-    try{await cached.load();trackTurn(cached,true);}catch{}finally{cached.close();}
-  }}catch{}
+  try{
+    for(const entry of listRooms(localStorage)){
+      try{await startSavedRoom(entry.room.topic);}catch{}
+    }
+  }catch{}
   refreshTurnBadge();
 }
 async function toggleTurnSetting(key){
@@ -258,7 +260,7 @@ function renderRoom(){
   $('invitePanel').hidden=!host||state.accepted||state.conflict;
   $('inviteLink').value=host&&!state.accepted?inviteLink():'';
   const relayString=session.record.relays.join('\n');
-  if(relayString!==lastRelays){lastRelays=relayString;$('relayUrls').value=relayString;mesh?.configure(session.record.relays);}
+  if(relayString!==lastRelays){lastRelays=relayString;$('relayUrls').value=relayString;}
   updateRelayStatus();
 }
 function makeRoomButton(title,detail,topic,current){
@@ -280,15 +282,40 @@ function renderRoomList(){
   }catch{storageError=true;}
   refreshTurnBadge();
 }
+function configureRoom(entry){
+  if(!entry?.s.record)return;
+  const s=entry.s,finished=s.state.game.isGameOver()&&s.delivery().pending===0;
+  // Finished games need no background subscription after their last move is delivered.
+  const urls=finished&&session!==s?[]:s.record.relays;
+  const signature=urls.join('\n');
+  if(entry.signature!==signature){entry.signature=signature;entry.mesh.configure(urls);}
+}
 function onSessionChange(s){
-  if(session!==s)return;
-  const state=s.state;
+  const entry=savedSessions.get(s.room.topic);
+  if(entry?.s!==s)return;
   trackTurn(s,!firstObservations.has(s));firstObservations.add(s);
+  configureRoom(entry);
+  if(session!==s){renderRoomList();return;}
+  const state=s.state;
   if(state.accepted&&noticeState?.key==='gameCreated')showNotice('partnerReady',{},'menu');
   if(state.head!==lastHead||!s.canPlay()){selection=null;pending=null;}
   lastHead=state.head;game=state.game;entries=state.entries;renderRoom();renderRoomList();renderChat();draw();
 }
-function closeSession(){mesh?.close();session?.close();mesh=null;session=null;lastHead=null;lastRelays='';roomStatus={total:0,connected:0,ready:0,failed:0};}
+async function startSavedRoom(topic){
+  const existing=savedSessions.get(topic);
+  if(existing){await existing.ready;return existing;}
+  const record=readRoom(localStorage,topic);if(!record)throw Error('Partie nicht gefunden');
+  const s=new RoomSession(localStorage,record.room,identity,{onChange:onSessionChange,onError:e=>{if(session===s)showNotice(errorKey(e));}});
+  const entry={s,mesh:null,status:{total:0,connected:0,ready:0,failed:0},signature:null,ready:null};
+  entry.mesh=new RelayMesh(s,{pool:relayPool,onStatus:value=>{entry.status=value;if(session===s){roomStatus=value;updateRelayStatus();}}});
+  savedSessions.set(topic,entry);
+  entry.ready=s.start().catch(e=>{entry.mesh.close();s.close();savedSessions.delete(topic);throw e;});
+  await entry.ready;return entry;
+}
+function closeSession(){
+  const old=session;mesh=null;session=null;lastHead=null;lastRelays='';roomStatus={total:0,connected:0,ready:0,failed:0};
+  if(old)configureRoom(savedSessions.get(old.room.topic));
+}
 async function switchRoom(topic){
   saveDraft();closeSession();pending=null;selection=null;showNotice();
   if(!topic){
@@ -297,12 +324,9 @@ async function switchRoom(topic){
   }
   try{
     identity??=await identityFor(localStorage);
-    const record=readRoom(localStorage,topic);if(!record)throw Error('Partie nicht gefunden');
-    const s=new RoomSession(localStorage,record.room,identity,{onChange:onSessionChange,onError:e=>{if(session===s)showNotice(errorKey(e));}});
-    session=s;flip=identity.pubkey!==record.room.host;
-    mesh=new RelayMesh(s,{onStatus:value=>{if(session===s){roomStatus=value;updateRelayStatus();}}});
-    await s.start();if(session!==s)return;
-    setActiveRoom(localStorage,topic);loadDraft();renderRoomList();renderRoom();renderChat();draw();
+    const entry=await startSavedRoom(topic);
+    const s=entry.s;session=s;mesh=entry.mesh;roomStatus=entry.status;flip=identity.pubkey!==s.room.host;
+    setActiveRoom(localStorage,topic);loadDraft();onSessionChange(s);
   }catch(e){closeSession();game=localGame;entries=localEntries;flip=false;loadDraft();renderRoomList();renderRoom();renderChat();draw();throw e;}
 }
 async function operation(fn){
@@ -370,7 +394,7 @@ $('shareInvite').addEventListener('click',async()=>{
 });
 $('saveProfile').addEventListener('click',()=>operation(async()=>{
   profile=saveProfileName(localStorage,$('profileName').value);$('profileName').value=profile;
-  if(session)await session.setProfile(profile);
+  await Promise.allSettled([...savedSessions.values()].map(({s})=>s.setProfile(profile)));
   showNotice('nameSaved',{},'menu');renderChat();draw();
 }));
 $('profileName').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('saveProfile').click();}});
@@ -405,14 +429,13 @@ $('reset').addEventListener('click',()=>{
   if(session||localEntries.length&&!confirm(t('resetConfirm')))return;
   localGame=new Chess();localEntries=[];game=localGame;entries=localEntries;pending=null;selection=null;$('message').value='';persistLocal();renderChat();draw();closeMenu();
 });
-window.addEventListener('online',()=>{connectivity();mesh?.reconnect();});
+window.addEventListener('online',()=>{connectivity();relayPool.reconnect();void syncSavedRooms();});
 window.addEventListener('offline',connectivity);
 window.addEventListener('storage',e=>{
-  if(session&&e.key===ROOM_PREFIX+session.room.topic)void session.refresh().catch(()=>{});
-  if(e.key?.startsWith(ROOM_PREFIX))renderRoomList();
+  if(e.key?.startsWith(ROOM_PREFIX)){const topic=e.key.slice(ROOM_PREFIX.length),entry=savedSessions.get(topic);if(entry)void entry.s.refresh().catch(()=>{});else if(identity&&e.newValue)void startSavedRoom(topic).catch(()=>{});renderRoomList();}
   if(e.key===SETTINGS_KEY){turnSettings=readSettings(localStorage);renderTurnSettings();refreshTurnBadge();}
   if(e.key?.startsWith(TURN_PREFIX))refreshTurnBadge();
-  if(e.key==='chess.profile.v1'){profile=profileName(localStorage);$('profileName').value=profile;if(session)void session.setProfile(profile).catch(()=>{});draw();renderChat();}
+  if(e.key==='chess.profile.v1'){profile=profileName(localStorage);$('profileName').value=profile;for(const {s} of savedSessions.values())void s.setProfile(profile).catch(()=>{});draw();renderChat();}
 });
 function requestedGame(){
   const match=location.hash.match(/^#game=([a-f0-9]{64})$/);
@@ -426,7 +449,7 @@ if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('messag
     try{if(readRoom(localStorage,e.data.topic)&&session?.room.topic!==e.data.topic)void operation(async()=>{await switchRoom(e.data.topic);closeMenu();});}catch{}
   }
 });
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderTurnSettings();refreshTurnBadge();if(session)void session.refresh().catch(()=>{});}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderTurnSettings();refreshTurnBadge();for(const {s} of savedSessions.values())void s.refresh().catch(()=>{});void syncSavedRooms();}});
 
 // PWA installation: browsers require an explicit user gesture; show the correct native path.
 function standalone(){return Boolean(installedThisSession||window.matchMedia('(display-mode: standalone)').matches||navigator.standalone);}
@@ -450,8 +473,7 @@ window.addEventListener('appinstalled',()=>{installedThisSession=true;installPro
 window.matchMedia('(display-mode: standalone)').addEventListener?.('change',renderInstall);
 applyTranslations();connectivity();loadDraft();renderRoom();renderRoomList();renderChat();renderInstall();draw();
 void operation(async()=>{
-  if(location.hash.startsWith('#invite=')){await join(location.hash);return;}
-  try{identity=await identityFor(localStorage);await seedSavedTurns();renderRoomList();const topic=requestedGame()||activeRoom(localStorage);if(topic)await switchRoom(topic);}
+  try{identity=await identityFor(localStorage);if(location.hash.startsWith('#invite=')){await join(location.hash);}else{renderRoomList();const topic=requestedGame()||activeRoom(localStorage);if(topic)await switchRoom(topic);}await syncSavedRooms();}
   catch(e){showNotice('secureContext');}
 });
 // Installability and updates remain independent of relay connectivity.

@@ -57,7 +57,7 @@
         <section id="tab-games" class="menu-content">
           <h3 data-i18n="yourGames">Deine Partien</h3>
           <div id="roomList" class="room-list"></div>
-          <small class="muted" data-i18n="relaySelectHint">Andere Partien synchronisieren, sobald du sie öffnest.</small>
+          <small class="muted" data-i18n="relaySelectHint">Laufende Partien synchronisieren gemeinsam, solange die App aktiv ist.</small>
           <div class="menu-section">
             <label for="gameName" data-i18n="gameName">Name der Partie</label>
             <input id="gameName" type="text" maxlength="60" data-placeholder="gamePlaceholder" placeholder="Z. B. Sonntagsrunde" autocomplete="off">
@@ -104,7 +104,7 @@
             <div class="setting-row"><div><strong id="badgeSwitchLabel" data-i18n="turnBadgeToggle">App-Symbol markieren</strong><small data-i18n="turnBadgeHint">Punkt, solange du am Zug bist.</small></div><button id="badgeSwitch" class="toggle" role="switch" aria-checked="false" aria-labelledby="badgeSwitchLabel" type="button"><span></span></button></div>
             <small class="muted" id="turnAlertStatus" role="status"></small>
             <small class="muted" id="turnBadgeStatus"></small>
-            <small class="muted" data-i18n="turnSyncHint">Nur beim Synchronisieren; keine Meldungen bei geschlossener App.</small>
+            <small class="muted" data-i18n="turnSyncHint">Alle laufenden Partien werden beim Synchronisieren berücksichtigt. Bei geschlossener oder pausierter App kommen keine neuen Meldungen.</small>
           </div>
           <div id="relayPanel" class="menu-section" hidden>
             <h3 data-i18n="relaySettings">Relay-Einstellungen</h3><p id="relayStatus" class="muted"></p>

@@ -99,3 +99,13 @@ textarea{resize:vertical;min-height:60px}textarea:disabled{opacity:.55;resize:no
   .menu-dialog{width:min(100%,420px)}
 }
 @media(max-width:375px){.brand>span:last-child{display:none}.top{grid-template-columns:auto minmax(0,1fr) auto}.composer-actions .hint{flex-basis:100%}.composer-actions .primary{flex:1}}
+
+/* Quiet, independent notification controls and a turn dot in the app. */
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 0}
+.setting-row>div{display:grid;gap:4px;min-width:0}.setting-row strong{font-size:14px;font-weight:650}.setting-row small{color:var(--muted);font-size:12px;line-height:1.4}
+.toggle{position:relative;flex:0 0 46px;width:46px;height:28px;border:1px solid #536050;border-radius:20px;background:#1a211a;padding:3px;display:flex;align-items:center;justify-content:flex-start}
+.toggle span{display:block;width:20px;height:20px;background:#9ba49a;border-radius:50%;transition:transform .15s,background .15s;pointer-events:none}
+.toggle[aria-checked="true"]{background:#465b39;border-color:#78915c}.toggle[aria-checked="true"] span{transform:translateX(17px);background:#d6e5c7}
+.toggle:disabled{opacity:.5}.toggle:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#menuOpen{position:relative}#menuOpen.turn-due::after{content:"";position:absolute;right:4px;top:4px;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px #242b24;pointer-events:none}
+.room-item.turn-due .room-chevron::before{content:"";display:inline-block;width:7px;height:7px;margin:0 8px 3px 0;border-radius:50%;background:var(--accent)}

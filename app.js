@@ -5,6 +5,7 @@ import { DEFAULT_RELAYS, inviteCode, parseInvite, normalizeRelays, cleanLabel } 
 import { ROOM_PREFIX, RoomSession, identityFor, profileName, saveProfileName, listRooms, activeRoom, setActiveRoom, readRoom, createRoom, ensureRoom } from './room.js';
 import { RelayMesh } from './relay.js';
 import { detectLanguage, translate, deviceType, LANGS } from './i18n.js';
+import { SETTINGS_KEY, TURN_PREFIX, defaults, readSettings, readTurn, observeTurn, dueTopics, notificationTag } from './notifications.js';
 
 const $=id=>document.getElementById(id);
 const STORE='chess.local.v1', DRAFT='chess.draft.v1';
@@ -19,6 +20,94 @@ let selection=null,pending=null,flip=false,storageError=false,busy=false;
 let identity=null,session=null,mesh=null,roomStatus={total:0,connected:0,ready:0,failed:0},lastHead=null,lastRelays='';
 let activeTab='games',noticeState=null,chatSignature='',chatTopic=null,offlineKey='preparing';
 let installPrompt=null,installedThisSession=false;
+let turnSettings={...defaults},turnSettingsBusy=false,badgeFailed=false,badgeTail=Promise.resolve();
+try{turnSettings=readSettings(localStorage);}catch{}
+const firstObservations=new WeakSet();
+const systemAlerts=()=>('Notification' in window)&&('serviceWorker' in navigator);
+const permission=()=>systemAlerts()?Notification.permission:'unsupported';
+const nativeBadge=()=>typeof navigator.setAppBadge==='function'&&typeof navigator.clearAppBadge==='function';
+const badgeRequiresPermission=()=>deviceType(navigator)==='ios';
+function renderTurnSettings(){
+  const allowed=permission()==='granted';
+  $('alertSwitch').setAttribute('aria-checked',String(turnSettings.alerts&&allowed));
+  $('badgeSwitch').setAttribute('aria-checked',String(turnSettings.badge));
+  $('alertSwitch').disabled=turnSettingsBusy||!systemAlerts();
+  $('badgeSwitch').disabled=turnSettingsBusy;
+  $('turnAlertStatus').textContent=t(!systemAlerts()?'turnUnsupported':permission()==='denied'?'turnPermission':turnSettings.alerts&&allowed?'turnAlertOn':'turnAlertOff');
+  $('turnBadgeStatus').textContent=t(!turnSettings.badge?'turnBadgeOff':!nativeBadge()||badgeFailed?'turnBadgeUnsupported':badgeRequiresPermission()&&!allowed?'turnPermission':'turnBadgeOn');
+}
+function refreshTurnBadge(){
+  let due=[];try{due=dueTopics(localStorage,listRooms(localStorage).map(x=>x.room.topic));}catch{}
+  const active=turnSettings.badge&&due.length>0;
+  $('menuOpen').classList.toggle('turn-due',active);
+  $('menuOpen').setAttribute('aria-label',t('menu')+(active?' · '+t('turnDue'):''));
+  for(const button of $('roomList').querySelectorAll('[data-topic]')){
+    const marked=turnSettings.badge&&due.includes(button.dataset.topic);
+    button.classList.toggle('turn-due',marked);
+    if(marked)button.setAttribute('aria-label',button.textContent+' · '+t('turnDue'));
+    else button.removeAttribute('aria-label');
+  }
+  if(nativeBadge()){
+    badgeTail=badgeTail.catch(()=>{}).then(async()=>{
+      try{if(active&&(!badgeRequiresPermission()||permission()==='granted'))await navigator.setAppBadge();else await navigator.clearAppBadge();badgeFailed=false;}
+      catch{badgeFailed=true;}
+      renderTurnSettings();
+    });
+  }
+}
+async function clearTurnAlerts(topic=null){
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    if(!reg?.getNotifications)return;
+    for(const n of await reg.getNotifications(topic?{tag:notificationTag(topic)}:{})){
+      if(n.tag.startsWith('chess-turn-')&&(!topic||!readTurn(localStorage,topic)?.due))n.close();
+    }
+  }catch{}
+}
+async function showTurnAlert(topic,head){
+  if(!turnSettings.alerts||permission()!=='granted')return;
+  try{
+    const reg=await navigator.serviceWorker.getRegistration();
+    const current=readTurn(localStorage,topic);
+    if(!reg?.active||!readSettings(localStorage).alerts||permission()!=='granted'||!current?.due||current.head!==head)return;
+    await reg.showNotification('Chess',{body:t('turnNotificationBody'),icon:new URL('./icons/icon-192.png',location.href).href,tag:notificationTag(topic),data:{topic}});
+  }catch{}
+}
+function trackTurn(s,baseline=false){
+  try{
+    const {next,alert}=observeTurn(localStorage,s.room.topic,s.state,{baseline});
+    if(alert)void showTurnAlert(s.room.topic,next.head);
+    if(!next.due)void clearTurnAlerts(s.room.topic);
+  }catch{}
+  refreshTurnBadge();
+}
+async function seedSavedTurns(){
+  if(!identity)return;
+  try{for(const entry of listRooms(localStorage)){
+    const cached=new RoomSession(localStorage,entry.room,identity);
+    try{await cached.load();trackTurn(cached,true);}catch{}finally{cached.close();}
+  }}catch{}
+  refreshTurnBadge();
+}
+async function toggleTurnSetting(key){
+  if(turnSettingsBusy)return;
+  turnSettingsBusy=true;renderTurnSettings();
+  try{
+    const on=!(key==='alerts'?turnSettings.alerts&&permission()==='granted':turnSettings.badge);
+    if(on&&(key==='alerts'||(key==='badge'&&nativeBadge()&&badgeRequiresPermission()))&&systemAlerts()&&permission()==='default'){
+      // Request only from this explicit user action, before any other asynchronous work.
+      try{await Notification.requestPermission();}catch{}
+    }
+    if(key==='alerts'&&on&&permission()!=='granted')turnSettings.alerts=false;
+    else turnSettings[key]=on;
+    localStorage.setItem(SETTINGS_KEY,JSON.stringify(turnSettings));
+    if(!turnSettings.alerts)void clearTurnAlerts();
+  }catch{}
+  finally{turnSettingsBusy=false;renderTurnSettings();refreshTurnBadge();}
+}
+$('alertSwitch').addEventListener('click',()=>void toggleTurnSetting('alerts'));
+$('badgeSwitch').addEventListener('click',()=>void toggleTurnSetting('badge'));
+
 try{localEntries=JSON.parse(localStorage.getItem(STORE)||'[]');localGame=replay(localEntries);game=localGame;entries=localEntries;}catch{localEntries=[];localGame=new Chess();entries=localEntries;game=localGame;}
 $('release').textContent=RELEASE.version+' · '+RELEASE.build;
 $('profileName').value=profile;
@@ -28,7 +117,7 @@ function applyTranslations(){
   for(const el of document.querySelectorAll('[data-placeholder]'))el.placeholder=t(el.dataset.placeholder);
   for(const el of document.querySelectorAll('[data-label]'))el.setAttribute('aria-label',t(el.dataset.label));
   for(const el of document.querySelectorAll('[data-title]'))el.title=t(el.dataset.title);
-  $('language').value=lang;$('offlineStatus').textContent=t(offlineKey);
+  $('language').value=lang;$('offlineStatus').textContent=t(offlineKey);renderTurnSettings();refreshTurnBadge();
 }
 function showNotice(key=null,vars={},scope='auto'){noticeState=key?{key,vars,scope}:null;renderNotice();}
 function renderNotice(){
@@ -189,10 +278,12 @@ function renderRoomList(){
       div.append(makeRoomButton(title,color+' · '+entry.room.topic.slice(0,6),entry.room.topic,current));
     }
   }catch{storageError=true;}
+  refreshTurnBadge();
 }
 function onSessionChange(s){
   if(session!==s)return;
   const state=s.state;
+  trackTurn(s,!firstObservations.has(s));firstObservations.add(s);
   if(state.accepted&&noticeState?.key==='gameCreated')showNotice('partnerReady',{},'menu');
   if(state.head!==lastHead||!s.canPlay()){selection=null;pending=null;}
   lastHead=state.head;game=state.game;entries=state.entries;renderRoom();renderRoomList();renderChat();draw();
@@ -224,7 +315,7 @@ function setTab(tab){
   for(const el of document.querySelectorAll('[data-tab]')){const active=el.dataset.tab===tab;el.classList.toggle('active',active);el.setAttribute('aria-pressed',String(active));}
   for(const name of ['games','profile','app'])$('tab-'+name).hidden=name!==tab;
   $('identity').textContent=identity?identity.pubkey.slice(0,12)+'…':t('identityWait');
-  if(tab==='app')renderInstall();
+  if(tab==='app'){renderInstall();renderTurnSettings();}
 }
 function openMenu(tab='games'){
   setTab(tab);renderRoomList();renderRoom();
@@ -319,10 +410,23 @@ window.addEventListener('offline',connectivity);
 window.addEventListener('storage',e=>{
   if(session&&e.key===ROOM_PREFIX+session.room.topic)void session.refresh().catch(()=>{});
   if(e.key?.startsWith(ROOM_PREFIX))renderRoomList();
+  if(e.key===SETTINGS_KEY){turnSettings=readSettings(localStorage);renderTurnSettings();refreshTurnBadge();}
+  if(e.key?.startsWith(TURN_PREFIX))refreshTurnBadge();
   if(e.key==='chess.profile.v1'){profile=profileName(localStorage);$('profileName').value=profile;if(session)void session.setProfile(profile).catch(()=>{});draw();renderChat();}
 });
-window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#invite='))void operation(()=>join(location.hash));});
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&session)void session.refresh().catch(()=>{});});
+function requestedGame(){
+  const match=location.hash.match(/^#game=([a-f0-9]{64})$/);
+  if(!match)return '';
+  const clean=new URL(location.href);clean.hash='';window.history.replaceState(null,'',clean);
+  try{return readRoom(localStorage,match[1])?match[1]:'';}catch{return '';}
+}
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#invite='))void operation(()=>join(location.hash));else{const topic=requestedGame();if(topic)void operation(()=>switchRoom(topic));}});
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
+  if(e.data?.type==='OPEN_GAME'&&/^[a-f0-9]{64}$/.test(e.data.topic)){
+    try{if(readRoom(localStorage,e.data.topic)&&session?.room.topic!==e.data.topic)void operation(async()=>{await switchRoom(e.data.topic);closeMenu();});}catch{}
+  }
+});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){renderTurnSettings();refreshTurnBadge();if(session)void session.refresh().catch(()=>{});}});
 
 // PWA installation: browsers require an explicit user gesture; show the correct native path.
 function standalone(){return Boolean(installedThisSession||window.matchMedia('(display-mode: standalone)').matches||navigator.standalone);}
@@ -347,7 +451,7 @@ window.matchMedia('(display-mode: standalone)').addEventListener?.('change',rend
 applyTranslations();connectivity();loadDraft();renderRoom();renderRoomList();renderChat();renderInstall();draw();
 void operation(async()=>{
   if(location.hash.startsWith('#invite=')){await join(location.hash);return;}
-  try{identity=await identityFor(localStorage);renderRoomList();const topic=activeRoom(localStorage);if(topic)await switchRoom(topic);}
+  try{identity=await identityFor(localStorage);await seedSavedTurns();renderRoomList();const topic=requestedGame()||activeRoom(localStorage);if(topic)await switchRoom(topic);}
   catch(e){showNotice('secureContext');}
 });
 // Installability and updates remain independent of relay connectivity.

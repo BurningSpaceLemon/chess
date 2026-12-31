@@ -1,6 +1,7 @@
 import { finalizeEvent, verifyEvent } from './vendor/nostr-sign.js';
 import { toHex, fromHex } from './protocol.js';
 import { CHUNK_BYTES, GROUP_SIZE, MAX_IMAGE_BYTES, IMAGE_KIND, IMAGE_MIMES, validManifest, packetLength, hex64 } from './image-format.js';
+import { isDeleted } from './room.js';
 import { RelayMesh } from './relay.js';
 const te=new TextEncoder(),td=new TextDecoder('utf-8',{fatal:true});
 const b64=a=>{let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s);};
@@ -77,8 +78,9 @@ async function request(store,mode,fn){
  const d=await db();return new Promise((resolve,reject)=>{const tx=d.transaction(store,mode);let r;try{r=fn(tx.objectStore(store));}catch(e){reject(e);return;}tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error);});
 }
 const getSource=k=>request('sources','readonly',s=>s.get(k));
-const putSource=r=>request('sources','readwrite',s=>s.put(r));
-const putPacket=r=>request('packets','readwrite',s=>s.put(r));
+const putSource=r=>request('sources','readwrite',s=>deletedImage(r.ns)?s.get(''):s.put(r));
+const putPacket=r=>request('packets','readwrite',s=>deletedImage(r.ns)?s.get(['',0]):s.put(r));
+const deletedImage=k=>!!globalThis.localStorage&&isDeleted(localStorage,k.split(':')[0]);
 const range=(k,start,end)=>IDBKeyRange.bound([k,start],[k,end]);
 const getPackets=(k,start,end)=>request('packets','readonly',s=>s.getAll(range(k,start,end)));
 const getKeys=(k,start,end)=>request('packets','readonly',s=>s.getAllKeys(range(k,start,end)));
@@ -93,7 +95,7 @@ export class ImageManager{
  constructor(pool,onUpdate=()=>{}){this.pool=pool;this.onUpdate=onUpdate;this.tasks=new Map();this.running=0;this.timer=setInterval(()=>this.kick(),5000);}
  view(room,m){return this.tasks.get(ns(room,m));}
  track(session){
-  if(!session.record||!session.state.accepted||session.state.conflict||!session.state.color)return;
+  if(session.closed||deletedImage(session.room.topic)||!session.record||!session.state.accepted||session.state.conflict||!session.state.color)return;
   for(const entry of session.state.entries){
    const m=entry.image;if(!validManifest(m))continue;const k=ns(session.room,m);
    if(this.tasks.has(k)){this.tasks.get(k).session=session;continue;}
@@ -106,8 +108,8 @@ export class ImageManager{
  update(t){this.onUpdate(t);}
  kick(){
   for(const t of [...this.tasks.values()].sort((a,b)=>a.next-b.next)){
-   if(this.running>=2)break;if(t.active||t.status==='complete'||t.next>Date.now())continue;
-   t.active=true;this.running++;this.step(t).catch(()=>{t.status='error';t.next=Date.now()+30000;this.update(t);}).finally(()=>{t.active=false;this.running--;this.update(t);this.kick();});
+   if(this.running>=2)break;if(t.cancelled||t.active||t.status==='complete'||t.next>Date.now())continue;
+   t.active=true;this.running++;t.run=this.step(t).catch(()=>{t.status='error';t.next=Date.now()+30000;this.update(t);}).finally(()=>{t.active=false;this.running--;if(t.cancelled&&t.url){URL.revokeObjectURL(t.url);t.url=null;}this.update(t);this.kick();});
   }
  }
  async initialize(t){
@@ -117,7 +119,7 @@ export class ImageManager{
   t.started=true;this.update(t);
  }
  async step(t){
-  await this.initialize(t);if(t.status==='complete')return;
+  await this.initialize(t);if(t.cancelled||t.status==='complete')return;
   const {session:s,m}=t,relays=s.record.relays,group=t.group,start=group*GROUP_SIZE,end=Math.min(m.count,start+GROUP_SIZE)-1;
   if(start>=m.count){
    if(!t.source){const records=await getPackets(t.k,0,m.count-1);const bytes=await assemble(s.room,m,t.author,records);t.url=URL.createObjectURL(new Blob([bytes],{type:m.mime}));}
@@ -127,11 +129,12 @@ export class ImageManager{
   if(t.source){
    // A sealed local source survives offline reload. Packet signatures are made only when needed.
    const bytes=await openSource(s.room,m,await getSource(t.k));
-   for(let i=start;i<=end;i++)if(!records.has(i)){
+   for(let i=start;i<=end&&!t.cancelled;i++)if(!records.has(i)){
     const event=await signPacket(s.room,m,i,bytes.subarray(i*CHUNK_BYTES,(i+1)*CHUNK_BYTES),s.identity);
     const r={ns:t.k,index:i,event,acks:[]};await putPacket(r);records.set(i,r);
    }
   }
+  if(t.cancelled)return;
   const baseDone=t.source?start:Math.max(0,t.done-records.size);
   const count=()=>t.source?Math.max(0,...relays.map(url=>[...records.values()].filter(r=>r.acks?.includes(url)).length)):records.size;
   const reached=()=>count()===end-start+1;
@@ -139,7 +142,7 @@ export class ImageManager{
   if(!reached()){
    t.status=t.source?'sending':'receiving';refresh();
    let tail=Promise.resolve(),closed=false;
-   const serial=fn=>{const run=tail.then(()=>closed?undefined:fn());tail=run.catch(()=>{});return run;};
+   const serial=fn=>{const run=tail.then(()=>closed||t.cancelled?undefined:fn());tail=run.catch(()=>{});return run;};
    const virtual={room:{topic},kind:IMAGE_KIND,limit:GROUP_SIZE,
     outgoing:url=>t.source?[...records.values()].filter(r=>!r.acks?.includes(url)).map(r=>r.event):[],
     ack:(id,url)=>serial(async()=>{if(!t.source||!relays.includes(url))return;const r=[...records.values()].find(x=>x.event.id===id);if(!r||r.acks.includes(url))return;r.acks.push(url);await putPacket(r);refresh();}),
@@ -152,14 +155,22 @@ export class ImageManager{
    const mesh=new RelayMesh(virtual,{pool:this.pool});mesh.configure(relays);
    try{
     const until=Date.now()+45000;let retry=Date.now()+12000;
-    while(!reached()&&Date.now()<until){await new Promise(r=>setTimeout(r,500));if(Date.now()>=retry){mesh.resubscribe();retry=Date.now()+12000;}}
+    while(!t.cancelled&&!reached()&&Date.now()<until){await new Promise(r=>setTimeout(r,500));if(Date.now()>=retry){mesh.resubscribe();retry=Date.now()+12000;}}
    }finally{mesh.close();await tail;closed=true;}
   }
+  if(t.cancelled)return;
   refresh();if(reached()){t.group++;t.next=Date.now();}else{t.status='queued';t.next=Date.now()+5000;}
   this.update(t);
  }
+ async forgetRoom(topic){
+  const prefix=topic+':', tasks=[...this.tasks.values()].filter(t=>t.k.startsWith(prefix));
+  for(const t of tasks){t.cancelled=true;this.tasks.delete(t.k);if(t.url){URL.revokeObjectURL(t.url);t.url=null;}}
+  await Promise.allSettled(tasks.map(t=>t.run));
+  await request('sources','readwrite',s=>s.delete(IDBKeyRange.bound(prefix,prefix+'\uffff')));
+  await request('packets','readwrite',s=>s.delete(IDBKeyRange.bound([prefix],[prefix+'\uffff'])));
+ }
  async retry(room,m){
-  const t=this.view(room,m);if(!t||t.active)return;
+  const t=this.view(room,m);if(!t||t.active||t.cancelled)return;
   if(t.source){const records=await getPackets(t.k,0,m.count-1);for(const r of records){r.acks=[];await putPacket(r);}}
   else if(t.status==='error'){// A complete but corrupt image must be fetched afresh.
    await request('packets','readwrite',s=>s.delete(range(t.k,0,m.count-1)));if(t.url)URL.revokeObjectURL(t.url);t.url=null;t.started=false;

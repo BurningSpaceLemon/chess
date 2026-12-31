@@ -45,3 +45,49 @@ test('legacy room topic stays identical, capability upgrade permits actions only
  assert(project(room,map,w.pubkey).controls);assert.equal((await parseInvite(inviteCode(room))).topic,room.topic);
  const d=await makeRoom(w.pubkey,room.secret,'draughts');assert.notEqual(d.topic,room.topic);assert.equal((await parseInvite(inviteCode(d))).variant,'draughts');
 });
+test('manual archive is local, reversible, keeps history and receives moves',async()=>{
+ const {a,c,room,ws,bs,w}=await pair();
+ await a.send(a.state.head,'e2','e4',undefined,'archived message');await sync(a,c);
+ await a.setArchived(true);
+ assert.equal(listRooms(ws)[0].archived,true);assert.equal(listRooms(bs)[0].archived,false);
+ await c.send(c.state.head,'e7','e5',undefined,'still synced');await sync(c,a);
+ const reloaded=new RoomSession(ws,room,w);await reloaded.start();
+ assert.equal(reloaded.state.entries[0].message,'archived message');assert.equal(reloaded.state.entries[1].message,'still synced');
+ assert.equal(listRooms(ws)[0].archived,true);
+ await reloaded.setArchived(false);assert.equal(listRooms(ws)[0].archived,false);
+});
+test('confirmed end automatically archives both sides; old rooms migrate and rematch remains active',async()=>{
+ const {a,c,room,ws,bs,w}=await pair();
+ await a.send(a.state.head,'e2','e4',undefined,'keep me');await sync(a,c);
+ await a.offer(a.state.head,'draw');await sync(a,c);
+ assert.equal(listRooms(ws)[0].archived,false);
+ await c.respond(c.state.incomingOffer,true);await sync(c,a);
+ for(const storage of [ws,bs]){assert.equal(listRooms(storage)[0].archived,true);assert.equal(listRooms(storage)[0].finished,true);}
+ const record=readRoom(ws,room.topic);delete record.finished;ws.setItem('chess.room.v1.'+room.topic,JSON.stringify(record));
+ const reload=new RoomSession(ws,room,w);await reload.start();
+ assert.equal(listRooms(ws)[0].finished,true);await reload.setArchived(false);assert.equal(listRooms(ws)[0].archived,true);
+ assert.equal(reload.state.entries[0].message,'keep me');
+ await reload.offer(reload.state.head,'rematch');await sync(reload,c);await c.respond(c.state.incomingOffer,true);await sync(c,reload);
+ const next=await reload.prepareRematch();assert.equal(listRooms(ws).find(r=>r.room.topic===next.topic).archived,false);
+});
+test('checkmate automatically archives and does not erase the final move or message',async()=>{
+ const {a,c,ws,bs}=await pair();
+ for(const [s,r,from,to] of [[a,c,'f2','f3'],[c,a,'e7','e5'],[a,c,'g2','g4'],[c,a,'d8','h4']]){
+   await s.send(s.state.head,from,to,undefined,'message '+to);await sync(s,r);
+ }
+ assert(a.state.game.isCheckmate());assert(c.state.game.isCheckmate());
+ assert.equal(listRooms(ws)[0].finished,true);assert.equal(listRooms(bs)[0].archived,true);
+ assert.equal(a.state.entries.at(-1).message,'message h4');
+});
+test('delete only archived games, does not delete opponent or identity, tombstones prevent resurrection',async()=>{
+ const {a,c,room,ws,bs,w}=await pair();
+ const {deleteRoom,isDeleted,setActiveRoom,activeRoom}=await import('../room.js');
+ await assert.rejects(deleteRoom(ws,room.topic));
+ await a.setArchived(true);setActiveRoom(ws,room.topic);
+ ws.setItem('chess.draft.v1.'+room.topic,'old draft');ws.setItem('chess.turn-state.v1.'+room.topic,'{}');
+ await deleteRoom(ws,room.topic);
+ assert.equal(readRoom(ws,room.topic),null);assert.equal(listRooms(ws).length,0);assert(isDeleted(ws,room.topic));
+ assert.equal(activeRoom(ws),'');assert.equal(ws.getItem('chess.draft.v1.'+room.topic),null);assert.equal(ws.getItem('chess.turn-state.v1.'+room.topic),null);
+ assert.deepEqual(await identityFor(ws),w);assert(readRoom(bs,room.topic));assert.equal(c.state.accepted,true);
+ await assert.rejects(ensureRoom(ws,room));await assert.rejects(a.refresh());
+});

@@ -2,6 +2,23 @@ import { DEFAULT_RELAYS, MAX_EVENTS, makeRoom, normalizeRelays, newIdentity, che
 
 const PREFIX='chess.room.v1.', IDENTITY='chess.identity.v1', ACTIVE='chess.activeRoom.v1', PROFILE='chess.profile.v1';
 export const ROOM_PREFIX=PREFIX;
+export const DELETED_PREFIX='chess.deleted-room.v1.';
+export const DELETE_CLEANUP_PREFIX='chess.deleted-cleanup.v1.';
+export const isDeleted=(storage,topic)=>storage.getItem(DELETED_PREFIX+topic)==='1';
+export const isArchived=record=>Boolean(record?.archived||record?.finished);
+export const isFinished=state=>Boolean(state?.result||state?.game?.isGameOver());
+export async function deleteRoom(storage,topic){
+  return lock(PREFIX+topic,async()=>{
+    const r=readRoom(storage,topic);
+    if(!r||!isArchived(r))throw Error('Partie nicht archiviert');
+    storage.setItem(DELETE_CLEANUP_PREFIX+topic,'1');
+    storage.setItem(DELETED_PREFIX+topic,'1');
+    storage.removeItem(PREFIX+topic);
+    storage.removeItem('chess.draft.v1.'+topic);
+    storage.removeItem('chess.turn-state.v1.'+topic);
+    if(activeRoom(storage)===topic)setActiveRoom(storage,'');
+  });
+}
 const lock=async(name,fn)=>globalThis.navigator?.locks?.request ? navigator.locks.request(name,fn) : fn();
 export async function identityFor(storage){
   return lock(IDENTITY,async()=>{
@@ -17,13 +34,13 @@ export function listRooms(storage){
   for(let i=0;i<storage.length;i++){
     const key=storage.key(i);
     if(!key?.startsWith(PREFIX))continue;
-    try{const r=JSON.parse(storage.getItem(key));if(r.room.topic===key.slice(PREFIX.length))list.push({room:r.room,created:r.created||0,relays:r.relays,title:cleanLabel(r.title)});}catch{}
+    try{const r=JSON.parse(storage.getItem(key));if(r.room.topic===key.slice(PREFIX.length)&&!isDeleted(storage,r.room.topic))list.push({room:r.room,created:r.created||0,relays:r.relays,title:cleanLabel(r.title),archived:isArchived(r),finished:r.finished===true});}catch{}
   }
   return list.sort((a,b)=>b.created-a.created);
 }
 export function activeRoom(storage){return storage.getItem(ACTIVE)||'';}
 export function setActiveRoom(storage,topic){if(topic)storage.setItem(ACTIVE,topic);else storage.removeItem(ACTIVE);}
-export function readRoom(storage,topic){const raw=storage.getItem(PREFIX+topic);return raw?JSON.parse(raw):null;}
+export function readRoom(storage,topic){const raw=isDeleted(storage,topic)?null:storage.getItem(PREFIX+topic);return raw?JSON.parse(raw):null;}
 export async function createRoom(storage,identity,relays=DEFAULT_RELAYS,title='',variant='chess'){
   const room=await makeRoom(identity.pubkey,undefined,variant);
   storage.setItem(PREFIX+room.topic,JSON.stringify({room,title:cleanLabel(title),created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
@@ -33,6 +50,7 @@ export async function ensureRoom(storage,room,relays=DEFAULT_RELAYS,title=room.t
   const canonical=await makeRoom(room.host,room.secret,room.variant||'chess',room.expectedPeer||null);
   if(canonical.topic!==room.topic)throw Error('Einladung ungültig');
   return lock(PREFIX+room.topic,async()=>{
+    if(isDeleted(storage,room.topic))throw Error('Partie gelöscht');
     const existing=readRoom(storage,room.topic);
     if(existing)return existing.room;
     storage.setItem(PREFIX+room.topic,JSON.stringify({room:canonical,title:cleanLabel(title),created:Date.now(),relays:normalizeRelays(relays),events:{},receipts:{}}));
@@ -67,6 +85,8 @@ export class RoomSession {
         await this.load();
         let changed=await fn()||false;
         if(this.state.title&&this.record.title!==this.state.title){this.record.title=this.state.title;changed=true;}
+        const finished=isFinished(this.state);
+        if(Boolean(this.record.finished)!==finished){this.record.finished=finished;changed=true;}
         if(changed)this.save();
         this.refreshState();
         if(!this.closed)this.onChange(this);
@@ -162,9 +182,11 @@ export class RoomSession {
   async prepareRematch(){
     const st=this.state;if(!st.rematch||!st.color||st.conflict||!this.record)return null;
     const room=await rematchRoom(this.room,st);
+    if(isDeleted(this.storage,room.topic))return room; // The UI can show that the derived rematch was deleted locally.
     const title=cleanLabel((this.record.title||'').slice(0,55)+' ↻');
     return ensureRoom(this.storage,room,this.record.relays,title);
   }
+  setArchived(archived){return this.transact(()=>{if(!archived&&isFinished(this.state))return false;this.record.archived=Boolean(archived);return true;});}
   changeRelays(relays){return this.transact(()=>{this.record.relays=normalizeRelays(relays);return true;});}
   clearReceipts(){return this.transact(()=>{this.record.receipts={};return true;});}
   outgoing(url){

@@ -95,9 +95,9 @@ export class RoomSession {
       // A host never creates a second acceptance, even if a join arrives out of order.
       if(values.some(x=>x.payload.t==='accept'&&x.event.pubkey===this.room.host))return false;
       const join=this.state.joins[0];
-      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id,features:1,...(this.profile?{name:this.profile}:{}),...(this.record.title?{title:cleanLabel(this.record.title)}:{})});return true;}
+      if(join){await this.addSigned({t:'accept',peer:join.event.pubkey,join:join.event.id,features:1,images:true,...(this.profile?{name:this.profile}:{}),...(this.record.title?{title:cleanLabel(this.record.title)}:{})});return true;}
     }else if(!this.state.accepted&&!values.some(x=>x.payload.t==='join'&&x.event.pubkey===this.identity.pubkey)){
-      await this.addSigned({t:'join',features:1,...(this.profile?{name:this.profile}:{})});return true;
+      await this.addSigned({t:'join',features:1,images:true,...(this.profile?{name:this.profile}:{})});return true;
     }
     return false;
   }
@@ -105,7 +105,7 @@ export class RoomSession {
     const joined=await this.handshake();
     const st=this.state;
     let changed=joined;
-    if(st.accepted&&!st.conflict&&st.color&&!st.features[st.color]){await this.addSigned({t:'capabilities',features:1});changed=true;}
+    if(st.accepted&&!st.conflict&&st.color&&(!st.features[st.color]||!st.imageFeatures[st.color])){await this.addSigned({t:'capabilities',features:1,images:true});changed=true;}
     if(st.accepted&&!st.conflict&&st.color&&st.names[st.color]!==this.profile){
       await this.addSigned({t:'profile',name:this.profile,rev:st.profileRevs[st.color]+1});
       return true;
@@ -138,10 +138,10 @@ export class RoomSession {
     this.record.receipts[id]=[...urls,relay];return true;
   }
   ack(id,url){return this.transact(()=>this.markReceipt(id,url));}
-  send(expectedHead,from,to,promotion,message,path){
+  send(expectedHead,from,to,promotion,message,path,image){
     return this.transact(async()=>{
       if(this.state.head!==expectedHead)throw Error('Partie hat sich geändert. Bitte Zug erneut auswählen.');
-      const fields=movePayload(this.state,from,to,promotion,message,path);
+      const fields=movePayload(this.state,from,to,promotion,message,path,image);
       await this.addSigned(fields);return true;
     });
   }

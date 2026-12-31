@@ -4,6 +4,7 @@ import { RELEASE } from './release.js';
 import { DEFAULT_RELAYS, inviteCode, parseInvite, normalizeRelays, cleanLabel } from './protocol.js';
 import { ROOM_PREFIX, RoomSession, identityFor, profileName, saveProfileName, listRooms, activeRoom, setActiveRoom, readRoom, createRoom, ensureRoom } from './room.js';
 import { RelayMesh, RelayPool } from './relay.js';
+import { ImageManager, preparePicture, savePicture } from './images.js';
 import { detectLanguage, translate, deviceType, LANGS } from './i18n.js';
 import { SETTINGS_KEY, TURN_PREFIX, defaults, readSettings, readTurn, observeTurn, dueTopics, notificationTag } from './notifications.js';
 
@@ -22,6 +23,8 @@ const isDraughts=()=>game.variant==='draughts';
 let routeSelection=[];
 let selection=null,pending=null,flip=false,storageError=false,busy=false;
 const relayPool=new RelayPool(),savedSessions=new Map();
+const imageDrafts=new Map();let imageRefresh=null;
+const imageManager=new ImageManager(relayPool,task=>{if(session?.room.topic!==task.session.room.topic)return;if(!imageRefresh)imageRefresh=setTimeout(()=>{imageRefresh=null;renderChat();},250);});
 let identity=null,session=null,mesh=null,roomStatus={total:0,connected:0,ready:0,failed:0},lastHead=null,lastRelays='';
 let activeTab='games',noticeState=null,chatSignature='',chatTopic=null,offlineKey='preparing';
 let installPrompt=null,installedThisSession=false;
@@ -177,9 +180,41 @@ function drawPlayer(position,color){
   $(position+'Description').textContent=!session?t('localPlayer'):colorName(color)+' · '+t(owned?'you':session.state.accepted?'partner':'waitingPlayer');
   $(position+'Turn').hidden=game.turn()!==color||game.isGameOver()||Boolean(session&&(!session.state.accepted||session.state.conflict||session.state.result));
 }
+const currentImage=()=>session?imageDrafts.get(session.room.topic):null;
+function renderImageComposer(){
+  const s=session,d=currentImage(),available=Boolean(s?.state.accepted&&s.state.color&&s.state.imageSupport&&!s.state.conflict&&!s.state.result&&!game.isGameOver());
+  $('imageComposer').hidden=!s?.state.accepted||!s.state.color||Boolean(s.state.result)||game.isGameOver();
+  $('imageOptions').hidden=!available;
+  $('attachImage').disabled=!available||!canPlay()||Boolean(d?.preparing);
+  $('originalImage').disabled=!available||!canPlay()||Boolean(d?.preparing);
+  $('originalImage').checked=Boolean(d?.original);
+  $('imageDraft').hidden=!d?.url;
+  $('imagePreview').src=d?.url||'';
+  $('imageDraftSize').textContent=d?.blob?Math.max(1,Math.round(d.blob.size/1024))+' KB':'';
+  $('removeImage').disabled=busy||Boolean(d?.preparing);
+  $('imageStatus').textContent=d?.preparing?t('imagePreparing'):d?.error?t('imageFailed'):d?.blob?t('imageReady'):!s?.state.imageSupport?t('imageUpgrade'):'';
+}
+async function setImage(file,original=false){
+  const s=session;if(!s||!canPlay()||!s.state.imageSupport)return;
+  const topic=s.room.topic,old=imageDrafts.get(topic);
+  if(old?.url)URL.revokeObjectURL(old.url);
+  const draft={file,original,preparing:true};imageDrafts.set(topic,draft);renderImageComposer();updateSendButtons();
+  try{const blob=await preparePicture(file,original);if(imageDrafts.get(topic)!==draft)return;draft.blob=blob;draft.url=URL.createObjectURL(blob);}
+  catch{draft.error=true;}
+  finally{draft.preparing=false;if(session===s){renderImageComposer();updateSendButtons();}}
+}
+$('attachImage').addEventListener('click',()=>{$('imageFile').value='';$('imageFile').click();});
+$('imageFile').addEventListener('change',()=>{const f=$('imageFile').files?.[0];if(f)void setImage(f,$('originalImage').checked);});
+$('originalImage').addEventListener('change',()=>{const d=currentImage();if(d?.file)void setImage(d.file,$('originalImage').checked);else if(session)imageDrafts.set(session.room.topic,{original:$('originalImage').checked});});
+function clearImage(s){const d=imageDrafts.get(s.room.topic);if(d?.url)URL.revokeObjectURL(d.url);imageDrafts.delete(s.room.topic);}
+$('removeImage').addEventListener('click',()=>{if(session){clearImage(session);renderImageComposer();updateSendButtons();}});
+function openImage(url){$('fullImage').src=url;if(!$('imageDialog').open)$('imageDialog').showModal();}
+$('closeImage').addEventListener('click',()=>$('imageDialog').close());
+$('imageDialog').addEventListener('click',e=>{if(e.target===$('imageDialog'))$('imageDialog').close();});
+$('imageDialog').addEventListener('close',()=>{$('fullImage').removeAttribute('src');});
 function updateSendButtons(){
-  const allowed=canPlay(),hasMessage=Boolean($('message').value.trim());
-  const label=t(hasMessage?'sendBoth':'sendMove');
+  const draft=currentImage(),allowed=canPlay()&&!draft?.preparing,hasMessage=Boolean($('message').value.trim());
+  const label=t(draft?.blob?(hasMessage?'imageBoth':'imageOnly'):(hasMessage?'sendBoth':'sendMove'));
   $('send').textContent=label;$('quickSend').textContent=label;
   $('send').disabled=!allowed||!pending;$('quickSend').disabled=!allowed||!pending||pending.promotion;
   $('cancel').hidden=!pending&&!selection;$('cancel').disabled=busy;
@@ -206,7 +241,7 @@ function draw(){
   $('message').disabled=!allowed;$('promotion').disabled=!allowed;$('promotionRow').hidden=!pending?.promotion;
   $('composerHint').textContent=t(session?.state?.accepted&&!session.canPlay()&&!session.state.result&&!game.isGameOver()?'messageWaiting':'moveRequired');
   $('reset').hidden=Boolean(session);$('reset').disabled=busy;
-  drawPlayer('top',flip?'w':'b');drawPlayer('bottom',flip?'b':'w');updateSendButtons();renderActions();
+  drawPlayer('top',flip?'w':'b');drawPlayer('bottom',flip?'b':'w');updateSendButtons();renderActions();renderImageComposer();
   for(const id of ['createRoom','openInvite','joinRoom','saveRelays','retryRelay','saveProfile','gameName','profileName','pasteInvite','gameVariant'])$(id).disabled=busy;
   for(const el of $('roomList').querySelectorAll('button'))el.disabled=busy;
 }
@@ -254,11 +289,12 @@ function choose(sq){
 }
 function renderChat(){
   const h=$('history'),topic=session?.room.topic||localTopic()||'local';
-  const messages=entries.filter(e=>typeof e.message==='string'&&e.message.trim());
+  const messages=entries.filter(e=>(typeof e.message==='string'&&e.message.trim())||e.image);
   const shown=messages.map(e=>{
     const own=session?session.state.color===e.color:e.color==='w';
     const delivered=session&&own&&e.id&&session.record?(session.record.receipts[e.id]||[]).some(url=>session.record.relays.includes(url)):null;
-    return {text:e.message,own,name:playerName(e.color),at:e.at,delivery:delivered===null?null:delivered?'savedRelay':'queue'};
+    const view=e.image&&session?imageManager.view(session.room,e.image):null;
+    return {image:e.image||null,imageView:view?{url:view.url,status:view.status,done:view.done,active:view.active,source:view.source}:null,text:e.message,own,name:playerName(e.color),at:e.at,delivery:delivered===null?null:delivered?'savedRelay':'queue'};
   });
   const signature=JSON.stringify([topic,lang,shown]);
   if(signature===chatSignature)return;
@@ -267,7 +303,19 @@ function renderChat(){
   if(!shown.length){const p=document.createElement('p');p.className='empty';p.textContent=t('noMessages');h.append(p);}
   for(const msg of shown){
     const row=document.createElement('div');row.className='chat-row'+(msg.own?' own':'');
-    const bubble=document.createElement('div');bubble.className='bubble';bubble.textContent=msg.text;
+    const bubble=document.createElement('div');bubble.className='bubble';
+    if(msg.text){const text=document.createElement('div');text.textContent=msg.text;bubble.append(text);}
+    if(msg.image){
+      const v=msg.imageView,room=session?.room;
+      if(v?.url){const button=document.createElement('button'),img=document.createElement('img');button.type='button';button.className='chat-image-button';button.setAttribute('aria-label',t('imageAlt'));img.className='chat-image';img.src=v.url;img.alt=t('imageAlt');img.loading='lazy';button.append(img);button.addEventListener('click',()=>openImage(v.url));bubble.append(button);}
+      const progress=document.createElement('div');progress.className='image-progress';
+      const n=Math.floor(100*(v?.done||0)/msg.image.count),line=document.createElement('span');
+      line.textContent=t(v?.status==='complete'?(v.source?'imageStored':'imageReceived'):v?.status==='sending'?'imageSending':v?.status==='receiving'?'imageReceiving':v?.status==='error'?'imageError':'imageQueued',{n});
+      progress.append(line);
+      if(v?.status!=='complete'){const bar=document.createElement('progress');bar.max=100;bar.value=n;bar.setAttribute('aria-label',line.textContent);progress.append(bar);}
+      if(room&&v&&(v.status==='error'||v.status==='queued'||v.status==='complete'&&v.source)){const retry=document.createElement('button');retry.type='button';retry.className='quiet';retry.textContent=t(v.status==='complete'?'imageResend':'imageRetry');retry.disabled=v.active;retry.addEventListener('click',()=>void imageManager.retry(room,msg.image).catch(()=>{}));progress.append(retry);}
+      bubble.append(progress);
+    }
     const meta=document.createElement('div');meta.className='message-meta';
     const name=document.createElement('span');name.className='message-name';name.textContent=msg.name;meta.append(name);
     if(Number.isFinite(msg.at)&&msg.at>0&&msg.at<8640000000000){const time=document.createElement('span');time.textContent=new Intl.DateTimeFormat(lang,{hour:'2-digit',minute:'2-digit'}).format(new Date(msg.at*1000));meta.append(time);}
@@ -337,7 +385,7 @@ function configureRoom(entry){
 function onSessionChange(s){
   const entry=savedSessions.get(s.room.topic);
   if(entry?.s!==s)return;
-  trackTurn(s,!firstObservations.has(s));firstObservations.add(s);
+  trackTurn(s,!firstObservations.has(s));firstObservations.add(s);imageManager.track(s);
   configureRoom(entry);
   if(s.state.rematch&&s.state.color&&!entry.rematchTask&&!entry.rematchTopic){
     entry.rematchTask=s.prepareRematch().then(async room=>{if(room){entry.rematchTopic=room.topic;await startSavedRoom(room.topic);renderRoomList();if(session===s)draw();}}).catch(()=>{entry.rematchTopic=null;}).finally(()=>{entry.rematchTask=null;});
@@ -460,10 +508,10 @@ $('retryRelay').addEventListener('click',()=>operation(async()=>{
   if(!session)return;await session.clearReceipts();mesh?.reconnect();showNotice('syncStarted',{},'menu');
 }));
 function submitMove(){
-  if(!pending||!canPlay())return;
+  if(!pending||!canPlay()||currentImage()?.preparing)return;
   const move=pending,message=$('message').value.trim().slice(0,1000),promotion=move.promotion?$('promotion').value:undefined,s=session,expectedHead=s?.state.head;
   void operation(async()=>{
-    if(s){await s.send(expectedHead,move.from,move.to,promotion,message,move.path);}
+    if(s){const draft=currentImage();if(draft?.blob&&!draft.manifest){draft.manifest=await savePicture(s.room,draft.blob);}await s.send(expectedHead,move.from,move.to,promotion,message,move.path,draft?.manifest);clearImage(s);}
     else{const legal=validMove(localGame,move.from,move.to,promotion,move.path);localGame.move({from:legal.from,to:legal.to,...(legal.promotion?{promotion:legal.promotion}:{}),...(legal.path?{path:legal.path}:{})});localEntries.push({...legal,message,at:Math.floor(Date.now()/1000)});game=localGame;entries=localEntries;}
     $('message').value='';pending=null;selection=null;
     if(s)saveDraft();else persistLocal();

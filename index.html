@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#191d19">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' wss:; object-src 'none'; base-uri 'self'; form-action 'none'">
   <meta name="description" content="Chess – a private digital chess café.">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icons/icon-192.png">
@@ -41,11 +41,17 @@
           <div id="promotionRow" class="promotion" hidden><label for="promotion" data-i18n="promotion">Umwandlung</label><select id="promotion"><option value="q" data-i18n="queen">Dame</option><option value="r" data-i18n="rook">Turm</option><option value="b" data-i18n="bishop">Läufer</option><option value="n" data-i18n="knight">Springer</option></select></div>
           <label for="message" class="visually-hidden" data-i18n="optionalMessage">Nachricht (optional)</label>
           <textarea id="message" rows="2" maxlength="1000" data-placeholder="messagePlaceholder" placeholder="Schreib etwas …"></textarea>
+          <div id="imageComposer" class="image-composer" hidden>
+            <div id="imageOptions" class="image-options"><button id="attachImage" type="button" class="quiet" data-i18n="attachImage">＋ Bild</button><label class="image-quality"><input id="originalImage" type="checkbox"><span data-i18n="originalImage">Originalauflösung</span></label><input id="imageFile" type="file" accept="image/*" hidden></div>
+            <div id="imageDraft" class="image-draft" hidden><img id="imagePreview" alt=""><div><span id="imageDraftSize" class="muted"></span><button id="removeImage" type="button" class="quiet" data-i18n="removeImage">Entfernen</button></div></div>
+            <small id="imageStatus" class="muted" role="status"></small>
+          </div>
           <div class="composer-actions"><span id="composerHint" class="muted hint" data-i18n="moveRequired">Eine Nachricht wird nur zusammen mit einem Zug gesendet.</span><button id="cancel" class="quiet" type="button" data-i18n="cancel" hidden>Zurücknehmen</button><button id="send" class="primary" type="button" disabled data-i18n="sendMove">Zug senden</button></div>
         </div>
       </section>
     </div>
   </main>
+  <dialog id="imageDialog" class="image-dialog"><div class="image-viewer"><button id="closeImage" type="button" class="icon-button" data-label="close" aria-label="Schließen">×</button><img id="fullImage" alt=""></div></dialog>
   <dialog id="menuDialog" class="menu-dialog" aria-labelledby="menuHeading">
     <div class="menu-shell">
       <div class="menu-head"><h2 id="menuHeading" data-i18n="menu">Menü</h2><button id="menuClose" class="icon-button close-button" type="button" data-label="close" aria-label="Schließen">×</button></div>

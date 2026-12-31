@@ -19,7 +19,7 @@ export class RelayPool {
   }
   subscribe(m){
     clearTimeout(m.retrySub);m.retrySub=null;m.connected=true;m.ready=false;m.failed=false;
-    if(!this.write(m.link,['REQ',m.sub,{kinds:[KIND],'#x':[m.mesh.session.room.topic],limit:1800}]))m.failed=true;
+    if(!this.write(m.link,['REQ',m.sub,{kinds:[m.mesh.session.kind||KIND],'#x':[m.mesh.session.room.topic],limit:m.mesh.session.limit||1800}]))m.failed=true;
     m.mesh.report();
   }
   detach(m){
@@ -97,5 +97,6 @@ export class RelayMesh {
     this.onStatus({total:links.length,connected:links.filter(l=>l.connected).length,ready:links.filter(l=>l.ready).length,failed:links.filter(l=>l.failed).length});
   }
   reconnect(){this.pool.reconnect([...this.links.keys()]);}
+  resubscribe(){for(const m of this.links.values())if(m.link.ws?.readyState===1)this.pool.subscribe(m);}
   close(){this.configure([]);if(this.ownsPool)this.pool.close();}
 }

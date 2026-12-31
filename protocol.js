@@ -2,6 +2,7 @@
 import { generateSecretKey, getPublicKey, finalizeEvent, verifyEvent } from './vendor/nostr-sign.js';
 import { validMove, newGame, variantOf } from './game.js';
 import { ACTIONS, offersAt, endAt } from './actions.js';
+import { validManifest } from './image-format.js';
 export const KIND = 7811;
 export const DEFAULT_RELAYS = ['wss://relay.damus.io','wss://relay.primal.net','wss://nos.lol'];
 export const MAX_EVENTS = 1800;
@@ -71,7 +72,7 @@ export function payloadShape(p, room){
   if(p.t==='offer')return hex64(p.prev)&&ACTIONS.includes(p.action);
   if(p.t==='reply')return hex64(p.offer)&&typeof p.accept==='boolean';
   if(p.t==='move')return Number.isSafeInteger(p.n)&&p.n>0&&p.n<=MAX_EVENTS&&hex64(p.prev)&&sq(p.from)&&sq(p.to)&&
-    (variantOf(room)==='draughts'?p.promotion===undefined&&Array.isArray(p.path)&&p.path.length>=1&&p.path.length<=12&&p.path.every(sq)&&p.path.at(-1)===p.to:p.path===undefined&&(p.promotion===undefined||['q','r','b','n'].includes(p.promotion)))&&typeof p.message==='string'&&p.message.length<=1000;
+    (variantOf(room)==='draughts'?p.promotion===undefined&&Array.isArray(p.path)&&p.path.length>=1&&p.path.length<=12&&p.path.every(sq)&&p.path.at(-1)===p.to:p.path===undefined&&(p.promotion===undefined||['q','r','b','n'].includes(p.promotion)))&&typeof p.message==='string'&&p.message.length<=1000&&(p.image===undefined||validManifest(p.image));
   return false;
 }
 export async function signPayload(room,identity,fields) {
@@ -106,7 +107,7 @@ export function project(room,decoded,me) {
   const byId=new Map(joins.map(x=>[x.event.id,x]));
   const accepts=values.filter(x=>x.payload.t==='accept'&&x.event.pubkey===room.host&&byId.get(x.payload.join)?.event.pubkey===x.payload.peer);
   const game=newGame(variantOf(room)), entries=[];
-  const base={game,entries,joins,peer:null,accepted:false,head:null,conflict:false,color:me===room.host?'w':null,title:'',names:{w:'',b:''},profileRevs:{w:0,b:0},features:{w:false,b:false},controls:false,result:null,offers:[],rematch:false};
+  const base={game,entries,joins,peer:null,accepted:false,head:null,conflict:false,color:me===room.host?'w':null,title:'',names:{w:'',b:''},profileRevs:{w:0,b:0},features:{w:false,b:false},imageFeatures:{w:false,b:false},imageSupport:false,controls:false,result:null,offers:[],rematch:false};
   // Conflicting signed acceptances or moves fail closed instead of silently rewriting history.
   if(accepts.length>1)return {...base,conflict:true};
   if(!accepts.length)return base;
@@ -120,6 +121,9 @@ export function project(room,decoded,me) {
   const title=cleanLabel(accept.payload.title);
   const features={w:accept.payload.features===1,b:byId.get(accept.payload.join)?.payload.features===1};
   for(const x of values)if(x.payload.t==='capabilities'){if(x.event.pubkey===room.host)features.w=true;else if(x.event.pubkey===peer)features.b=true;}
+  const imageFeatures={w:accept.payload.images===true,b:byId.get(accept.payload.join)?.payload.images===true};
+  for(const x of values)if(x.payload.t==='capabilities'&&x.payload.images===true){if(x.event.pubkey===room.host)imageFeatures.w=true;else if(x.event.pubkey===peer)imageFeatures.b=true;}
+  const imageSupport=imageFeatures.w&&imageFeatures.b;
   const controls=features.w&&features.b;
 
   let head=accept.event.id;
@@ -139,18 +143,19 @@ export function project(room,decoded,me) {
     if(!candidates.length)break;
     if(candidates.length>1){conflict=true;break;}
     const {x,move}=candidates[0];game.move({from:move.from,to:move.to,...(move.promotion?{promotion:move.promotion}:{}),...(move.path?{path:move.path}:{})});
-    offers=[];head=x.event.id;entries.push({...move,message:x.payload.message,id:head,at:x.event.created_at});
+    offers=[];head=x.event.id;entries.push({...move,message:x.payload.message,...(x.payload.image?{image:x.payload.image}:{}),id:head,at:x.event.created_at});
   }
   if(controls&&!conflict&&(result||game.isGameOver())){
     const rematches=offersAt(values,head,room.host,peer,a=>a==='rematch');
     rematch=rematches.some(o=>o.accepted);offers=rematch?[]:rematches.filter(o=>!o.closed);
   }
-  return {game,entries,joins,peer,accepted:true,head,conflict,color,title,names,profileRevs,features,controls,result,offers,rematch,incomingOffer:color&&!conflict?offers.find(o=>o.author!==me)?.id||null:null};
+  return {game,entries,joins,peer,accepted:true,head,conflict,color,title,names,profileRevs,features,imageFeatures,imageSupport,controls,result,offers,rematch,incomingOffer:color&&!conflict?offers.find(o=>o.author!==me)?.id||null:null};
 
 }
 export function mayMove(state){return Boolean(state&&state.accepted&&!state.conflict&&state.color&&state.game.turn()===state.color&&!state.result&&!state.game.isGameOver());}
-export function movePayload(state,from,to,promotion,message,path){
+export function movePayload(state,from,to,promotion,message,path,image){
   if(!mayMove(state))throw Error('Du bist nicht am Zug');
+  if(image!==undefined&&(!state.imageSupport||!validManifest(image)))throw Error('Image unavailable');
   const move=validMove(state.game,from,to,promotion,path);
-  return {t:'move',n:state.entries.length+1,prev:state.head,from,to,...(move.promotion?{promotion:move.promotion}:{}),...(move.path?{path:move.path}:{}),message:String(message||'').trim().slice(0,1000)};
+  return {t:'move',n:state.entries.length+1,prev:state.head,from,to,...(move.promotion?{promotion:move.promotion}:{}),...(move.path?{path:move.path}:{}),message:String(message||'').trim().slice(0,1000),...(image?{image}:{})};
 }
